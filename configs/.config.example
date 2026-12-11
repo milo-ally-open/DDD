@@ -1,0 +1,155 @@
+# Full experiment template. Paths are resolved from the fatigue_detection project root.
+# Copy this file to a new .yaml file, then adjust the fields for the experiment.
+
+experiment:
+  name: hifunet_detection_fi
+
+runtime:
+  device: auto                 # auto | cpu | cuda
+  seed: 42
+  deterministic: false         # true requests deterministic cuDNN kernels
+
+model:
+  name: hifunet                # hifunet | hrnet
+  num_classes: 2
+  # HiFUNet encoder: native PyTorch MobileNetV4-Conv-S; outputs C2-C5 at strides 4/8/16/32.
+  backbone_width_mult: 1.0     # scale encoder channels; e.g. 0.75 or 0.5 for smaller variants
+  # HiFUNet decoder/head width. Depthwise-separable refinement keeps high-resolution P2 affordable.
+  fusion_channels: 64
+  # For HRNet, remove backbone_width_mult and replace fusion_channels with neck_channels: 256 and num_levels: 5.
+  # Shared model options:
+  roi_size: 14
+  norm_eval: false             # train MobileNetV4 BatchNorm statistics when training from scratch
+  with_fi: true                 # false for detection-only; true for detection + FI
+  skip_attention: true          # Required HiFUNet default; false only in a named no-gate ablation
+  skip_attention_levels: [P2, P3]
+  coordinate_attention_levels: [] # empty or e.g. [P2]; keep as a separate ablation
+  use_region_attention: true     # FI profiles predict eye/mouth maps and use them for local pooling
+
+data:
+  root: ../../.data/RoboflowDDD-YOLO26n-fatigue-aux
+  image_size: 640
+  padding_value: 114
+  train_split: train
+  batch_size: 6               # conservative 8 GB target; benchmark higher values after current run ends
+  num_workers: 2
+  persistent_workers: true
+  prefetch_factor: 2
+  shuffle: true
+  pin_memory: true
+  drop_last: false
+  landmarks:
+    enabled: true                # required when the FI eye/mouth attention maps are supervised
+    format: mediapipe_478_xy_norm
+  # Applied only to the training split; validation/evaluation remain deterministic.
+  augmentation:
+    enabled: true
+    horizontal_flip: 0.5
+    affine:
+      probability: 0.5
+      degrees: 0.0         # keep 0 for targets based on horizontal/vertical facial ratios
+      scale: [0.95, 1.05]
+      translate: 0.025      # fraction of image width/height
+      min_visibility: 0.9  # discard boxes mostly outside the transformed image
+    color_jitter:
+      probability: 0.8
+      brightness: 0.12
+      contrast: 0.12
+      saturation: 0.08
+      hue: 0.02             # fraction of the HSV hue range
+
+loss:
+  name: multitask              # detection | multitask
+  classification_loss: focal   # focal | bce
+  focal_alpha: 0.25
+  focal_gamma: 2.0
+  box_loss: smooth_l1          # smooth_l1 | iou | giou | diou | ciou | eiou
+  box_loss_beta: 1.0           # used by smooth_l1
+  fi_weight: 0.3               # used by multitask
+  region_attention_weight: 0.2 # eye/mouth heatmap regression; stage weights can override this
+  heatmap_sigma: 1.25
+  min_valid_points: 1
+  # MediaPipe FaceMesh FACEMESH_RIGHT_EYE + LEFT_EYE contours.
+  eye_landmark_indices: [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246, 263, 249, 390, 373, 374, 380, 381, 382, 362, 466, 388, 387, 386, 385, 384, 398]
+  # MediaPipe FaceMesh FACEMESH_LIPS contour.
+  mouth_landmark_indices: [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 185, 40, 39, 37, 0, 267, 269, 270, 409, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 191, 80, 81, 82, 13, 312, 311, 310, 415]
+
+optimization:
+  epochs: 50                 # when stages are configured, this must equal their epoch sum
+  detection_noninferiority_drop: 0.02 # staged best FI checkpoint must stay within this mAP50-95 drop
+  stages: []                 # empty keeps the ordinary single-stage training loop
+  # Example four-stage schedule (also see hifunet_detection_fi_staged.yaml):
+  # stages:
+  #   - name: detection_warmup
+  #     epochs: 20
+  #     trainable_modules: [backbone, neck, face_detection_head]
+  #     loss_weights: {detection: 1.0, fatigue_index: 0.0, eye_mouth: 0.0}
+  #     early_stopping: false
+  #   - name: fi_region_warmup
+  #     epochs: 5
+  #     trainable_modules: [fatigue_index_head]
+  #     loss_weights: {detection: 0.0, fatigue_index: 0.3, eye_mouth: 0.2}
+  #     early_stopping: false
+  #   - name: local_adaptation
+  #     epochs: 15
+  #     trainable_modules: [neck, face_detection_head, fatigue_index_head]
+  #     loss_weights: {detection: 1.0, fatigue_index: 0.3, eye_mouth: 0.2}
+  #     loss_ramp_epochs: {fatigue_index: 5, eye_mouth: 5}
+  #     lr_multipliers: {neck: 0.5, face_detection_head: 1.0, fatigue_index_head: 1.0}
+  #     early_stopping: false
+  #   - name: joint_finetune
+  #     epochs: 10
+  #     trainable_modules: [backbone, neck, face_detection_head, fatigue_index_head]
+  #     loss_weights: {detection: 1.0, fatigue_index: 0.3, eye_mouth: 0.2}
+  #     loss_ramp_epochs: {fatigue_index: 3, eye_mouth: 3}
+  #     lr_multipliers: {backbone: 0.1, neck: 0.5, face_detection_head: 0.5, fatigue_index_head: 1.0}
+  #     early_stopping: true
+  early_stopping:
+    enabled: true
+    monitor: metrics/mAP50-95 # any per-epoch validation column, e.g. val/fi_mae
+    mode: max                  # max | min
+    patience: 15               # validation checks without a meaningful improvement
+    min_delta: 0.001
+    start_epoch: 10
+  gradient_clip_norm: null     # null disables gradient clipping; otherwise set a positive value
+  amp: true                    # mixed precision; automatically disabled on CPU/unsupported CUDA
+  amp_dtype: bfloat16          # alternatives: float16 (check numerical stability on the selected device)
+  channels_last: true          # CUDA convolution memory format
+  optimizer:
+    name: adamw                # adamw | adam | sgd
+    learning_rate: 0.0001
+    weight_decay: 0.0001
+    betas: [0.9, 0.999]        # Adam / AdamW options
+    # For SGD, replace betas with: momentum: 0.9 and nesterov: true
+  scheduler:
+    name: cosine               # none | cosine | step
+    min_learning_rate: 0.000001 # cosine option
+    # For StepLR, use: step_size: 20 and gamma: 0.1
+
+checkpoint:
+  output_dir: ../../.data/runs/experiment_name
+  resume_from: null             # set to an existing run directory containing last.pt and results.csv to continue it
+  # last.pt is overwritten after each completed epoch; best.pt updates when validation improves.
+  # No epoch_*.pt history files are created.
+
+evaluation:
+  enabled: true                # calculate validation metrics during training
+  interval: 1                  # validate every N epochs
+  split: val                   # val | test
+  checkpoint: null             # null uses best.pt (fallback: last.pt); otherwise provide a project-relative path
+  confidence_threshold: 0.25   # fixed threshold used for precision, recall, and confusion matrix
+  map_confidence_threshold: 0.001 # low candidate threshold used to build ranked detections for AP
+  nms_iou_threshold: 0.6
+  confusion_iou_threshold: 0.5
+  max_detections: 300
+  pre_nms_topk: 1000
+  iou_thresholds: [0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
+
+logging:
+  batch_interval: 10            # refresh loss/memory details every N batches; bar advances each batch
+  progress_bar_width: 24
+
+plots:
+  enabled: true
+  max_train_batches: 2         # save annotated training batches from epoch 1
+  max_val_batches: 2           # save validation ground-truth/prediction batches per evaluation

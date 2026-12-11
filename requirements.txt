@@ -1,0 +1,6 @@
+numpy
+Pillow
+PyYAML
+matplotlib
+tqdm
+mediapipe

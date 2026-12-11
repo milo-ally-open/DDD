@@ -1,0 +1,149 @@
+experiment:
+  name: hifunet_mnv4_gate_fi_region_staged_100ep
+
+runtime:
+  device: auto
+  seed: 42
+  deterministic: false
+
+model:
+  name: hifunet
+  num_classes: 2
+  backbone:
+    name: mobilenetv4_small
+    width_mult: 1.0
+    pretrained: true
+    normalize_input: true
+    input_mean: [0.485, 0.456, 0.406]
+    input_std: [0.229, 0.224, 0.225]
+    checkpoint_path: null
+    strict_checkpoint: true
+    min_loaded_fraction: 1.0
+    pretrained_download_retries: 3
+  fusion_channels: 64
+  roi_size: 14
+  norm_eval: true
+  with_fi: true
+  skip_attention: true
+  skip_attention_levels: [P2, P3]
+  coordinate_attention_levels: []
+  use_region_attention: true
+
+data:
+  root: ../../.data/RoboflowDDD-YOLO26n-fatigue-aux
+  image_size: 640
+  padding_value: 114
+  train_split: train
+  batch_size: 6
+  num_workers: 2
+  persistent_workers: true
+  prefetch_factor: 2
+  shuffle: true
+  pin_memory: true
+  drop_last: false
+  landmarks:
+    enabled: true
+    format: mediapipe_478_xy_norm
+  augmentation:
+    enabled: true
+    horizontal_flip: 0.5
+    affine:
+      probability: 0.5
+      degrees: 0.0
+      scale: [0.95, 1.05]
+      translate: 0.025
+      min_visibility: 0.9
+    color_jitter:
+      probability: 0.8
+      brightness: 0.12
+      contrast: 0.12
+      saturation: 0.08
+      hue: 0.02
+
+loss:
+  name: multitask
+  classification_loss: focal
+  focal_alpha: 0.25
+  focal_gamma: 2.0
+  box_loss: smooth_l1
+  box_loss_beta: 1.0
+  fi_weight: 0.3
+  region_attention_weight: 0.2
+  heatmap_sigma: 1.25
+  min_valid_points: 1
+  # Canonical MediaPipe FaceMesh eye contours and lip contour point IDs.
+  eye_landmark_indices: [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246, 263, 249, 390, 373, 374, 380, 381, 382, 362, 466, 388, 387, 386, 385, 384, 398]
+  mouth_landmark_indices: [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 185, 40, 39, 37, 0, 267, 269, 270, 409, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 191, 80, 81, 82, 13, 312, 311, 310, 415]
+
+optimization:
+  epochs: 100
+  detection_noninferiority_drop: 0.02
+  early_stopping:
+    enabled: true
+    monitor: val/fi_mae
+    mode: min
+    patience: 10
+    min_delta: 0.001
+    start_epoch: 81
+  gradient_clip_norm: 5.0
+  amp: true
+  amp_dtype: bfloat16
+  channels_last: true
+  optimizer:
+    name: adamw
+    learning_rate: 0.0001
+    weight_decay: 0.0001
+    betas: [0.9, 0.999]
+  scheduler:
+    name: cosine
+    min_learning_rate: 0.000001
+  stages:
+    - name: detection_warmup
+      epochs: 40
+      trainable_modules: [backbone, neck, face_detection_head]
+      loss_weights: {detection: 1.0, fatigue_index: 0.0, eye_mouth: 0.0}
+      early_stopping: false
+    - name: fi_region_warmup
+      epochs: 10
+      trainable_modules: [fatigue_index_head]
+      loss_weights: {detection: 0.0, fatigue_index: 0.3, eye_mouth: 0.2}
+      early_stopping: false
+    - name: local_adaptation
+      epochs: 30
+      trainable_modules: [neck, face_detection_head, fatigue_index_head]
+      loss_weights: {detection: 1.0, fatigue_index: 0.3, eye_mouth: 0.2}
+      loss_ramp_epochs: {fatigue_index: 5, eye_mouth: 5}
+      lr_multipliers: {neck: 0.5, face_detection_head: 1.0, fatigue_index_head: 1.0}
+      early_stopping: false
+    - name: joint_finetune
+      epochs: 20
+      trainable_modules: [backbone, neck, face_detection_head, fatigue_index_head]
+      loss_weights: {detection: 1.0, fatigue_index: 0.3, eye_mouth: 0.2}
+      loss_ramp_epochs: {fatigue_index: 3, eye_mouth: 3}
+      lr_multipliers: {backbone: 0.1, neck: 0.5, face_detection_head: 0.5, fatigue_index_head: 1.0}
+      early_stopping: true
+
+checkpoint:
+  output_dir: ../../.data/runs/fatigue_hifunet_mobilenetv4_pretrained_staged_100ep/hifunet_detection_fi
+  resume_from: ../../.data/runs/fatigue_hifunet_mobilenetv4_pretrained_staged_100ep/hifunet_detection_fi
+evaluation:
+  enabled: true
+  interval: 1
+  split: val
+  checkpoint: null
+  confidence_threshold: 0.25
+  map_confidence_threshold: 0.001
+  nms_iou_threshold: 0.6
+  confusion_iou_threshold: 0.5
+  max_detections: 300
+  pre_nms_topk: 1000
+  iou_thresholds: [0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
+
+logging:
+  batch_interval: 10
+  progress_bar_width: 24
+
+plots:
+  enabled: true
+  max_train_batches: 2
+  max_val_batches: 2

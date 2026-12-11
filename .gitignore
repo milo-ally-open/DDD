@@ -1,0 +1,54 @@
+# Python bytecode and local tooling caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments and local settings
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+
+# Datasets, generated annotations, and experiment outputs
+/datasets/
+/data/raw/
+/data/processed/
+/data/cache/
+/runs/
+/outputs/
+/checkpoints/
+/wandb/
+/tensorboard/
+**/face_annotations.jsonl
+**/fi_config.json
+
+# Model weights and exported artifacts
+*.pt
+*.pth
+*.ckpt
+*.task
+*.onnx
+*.engine
+*.plan
+*.safetensors
+*.tflite
+*.rknn
+
+# Build and log artifacts
+build/
+dist/
+*.egg-info/
+*.log
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db

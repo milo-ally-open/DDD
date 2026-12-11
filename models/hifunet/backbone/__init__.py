@@ -1,0 +1,61 @@
+"""Backbone implementations and name-to-constructor factory for HiFUNet."""
+
+from collections.abc import Mapping
+
+from .efficientformerv2 import EfficientFormerV2S1
+from .emov2 import EMOv2_5M
+from .mobileone import MobileOneS2
+from .mobilenetv4 import MobileNetV4ConvSmall, UniversalInvertedBottleneck
+from .repvit import RepViTM1_1
+
+
+BACKBONE_REGISTRY = {
+    "mobilenetv4_small": MobileNetV4ConvSmall,
+    "mobilenetv4_conv_small": MobileNetV4ConvSmall,
+    "repvit_m1_1": RepViTM1_1,
+    "mobileone_s2": MobileOneS2,
+    "emov2_5m": EMOv2_5M,
+    "emo2_5m": EMOv2_5M,
+    "efficientformerv2_s1": EfficientFormerV2S1,
+}
+
+
+def build_backbone(config, **kwargs):
+    """Build a HiFUNet backbone from a name or YAML-style mapping.
+
+    Existing flat ``backbone_width_mult`` configs remain supported by the
+    ``mobilenetv4_small`` default in :class:`HiFUNet`.
+    """
+    if isinstance(config, str):
+        options = {"name": config}
+    elif isinstance(config, Mapping):
+        options = dict(config)
+    else:
+        raise TypeError("backbone must be a name or a mapping with a 'name' entry.")
+    name = str(options.pop("name", "")).strip().casefold()
+    if not name:
+        raise ValueError("backbone.name must be configured.")
+    try:
+        backbone_class = BACKBONE_REGISTRY[name]
+    except KeyError as error:
+        available = ", ".join(sorted(BACKBONE_REGISTRY))
+        raise ValueError(f"Unknown HiFUNet backbone {name!r}; choose from: {available}.") from error
+    options.update(kwargs)
+
+    if backbone_class is MobileNetV4ConvSmall:
+        options.setdefault("width_mult", 1.0)
+    backbone = backbone_class(**options)
+    backbone.backbone_name = name
+    return backbone
+
+
+__all__ = [
+    "BACKBONE_REGISTRY",
+    "MobileNetV4ConvSmall",
+    "UniversalInvertedBottleneck",
+    "RepViTM1_1",
+    "MobileOneS2",
+    "EMOv2_5M",
+    "EfficientFormerV2S1",
+    "build_backbone",
+]

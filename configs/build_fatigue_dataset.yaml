@@ -1,0 +1,7 @@
+source_root: ../../.data/RoboflowDDD-YOLO26n-baseline
+output_root: ../../.data/RoboflowDDD-YOLO26n-fatigue-aux
+landmarker_model: ../../.data/mediapipe/face_landmarker_float16_v1.task
+target_map:
+  awake: 0.0
+  drowsy: 1.0
+crop_padding: 0.12
