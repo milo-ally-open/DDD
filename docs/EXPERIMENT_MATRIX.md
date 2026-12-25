@@ -1,14 +1,22 @@
-# HiFUNet 实验矩阵执行指南
+# HiFUNet 实验与端侧验证矩阵
 
-> 配合 [MANUSCRIPT.md](../../../docs/MANUSCRIPT.md) 端侧流程，全部实验固定 **640×640 输入、相同 train/val/test 划分、相同评估脚本**，全部由 `configs/*.yaml` 驱动。  
-> 详细模型改造设计与文献依据见 [第二周日报](../../../.report/week2/日报.md)。
+> 全局基准：**640×640 输入 · 固定 `train/val(1890)/test` 划分 · `configs/*.yaml` 驱动**。  
+> 端侧流程对齐 [MANUSCRIPT.md](../../../docs/MANUSCRIPT.md)；自研结构推导见 [第二周日报](../../../.report/week2/日报.md)。
+
+```mermaid
+flowchart LR
+    M1["矩阵1: 主对比实验 (7+1 模型)"] --> M3A["矩阵3A: 重参数化 / 剪枝 / PTQ-QAT"]
+    M2["矩阵2: 内部消融 (A0-A4, S1-S3)"] --> M3A
+    M3A --> M3B["矩阵3B: ONNX 导出 · 算子审计 · 引擎编译"]
+    M3B --> M4A["矩阵4A: 端侧同集精度 & 性能实测"]
+    M4A --> M4B["矩阵4B: Profiler 优化 · 多种子复现 · 交付"]
+```
 
 ---
 
 ## 1. 主对比实验（固定 4-Stage 课程学习）
 
-**设计逻辑**：固定相同的四阶段训练策略，横向对比不同 Backbone 与自研双档模型（**`HiFUNet-Tiny`** 轻量化档、**`HiFUNet-Full`** 全量高精度档）；补充 `MobileOne-S1`（`3.839M`）填补 `1.32M–5.95M` 帕累托断层；可选补一组单任务 `YOLO26n` 对照检测精度。  
-**预期结果**：`MobileOne-S1` 填补中低参数段前沿；`HiFUNet-Tiny`（`4.564M`）在参数比 `MobileOne-S2`（`6.192M`）少 26.3% 的前提下，达到 `mAP50-95 ≥ 0.866` 且 `val/fi_mae ≤ 0.060`；`HiFUNet-Full`（`6.254M`）进一步冲击全系列最高精度，两款共同压在帕累托最左上角。
+- **目标**：横向对比多类 Backbone 与自研双档（`HiFUNet-Tiny` 轻量化、`HiFUNet-Full` 高精度），验证左上方帕累托前沿。
 
 | 组别 | 配置文件 (`configs/`) | Params (训练/部署) | mAP50-95 | FI_MAE | 状态 |
 | :--- | :--- | :---: | :---: | :---: | :---: |
@@ -16,79 +24,114 @@
 | EMOv2-5M | `hifunet_detection_fi_emov2_5m_staged.yaml` | 5.035M / 5.035M | 0.7643 | 0.0689 | ✅ |
 | EfficientFormerV2-S1 | `hifunet_detection_fi_efficientformerv2_s1_staged.yaml` | 5.947M / 5.947M | 0.8373 (91 ep) | 0.0681 | ✅ |
 | RepViT-M1.1 | `hifunet_detection_fi_repvit_m1_1_staged.yaml` | 7.998M / 7.998M | 0.8619 | 0.0619 | ✅ |
-| MobileOne-S2 (冠军基线) | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | 0.8657 | 0.0607 | ✅ |
+| MobileOne-S2 *(基线)* | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | 0.8657 | 0.0607 | ✅ |
 | MobileOne-S1 *(断层补充)* | `hifunet_detection_fi_mobileone_s1_staged.yaml` | 3.839M / 3.779M | — | — | ⬜ |
-| **HiFUNet-Tiny (Ours)** | **`hifunet_tiny_staged.yaml`** | **4.564M / 4.511M** | — | — | ⬜ |
+| **HiFUNet-Tiny (Ours)** | **`hifunet_tiny_staged.yaml`** | **4.564M / 4.511M** | — | — | 🔄 |
 | **HiFUNet-Full (Ours)** | **`hifunet_full_staged.yaml`** | **6.254M / 6.177M** | — | — | ⬜ |
-| YOLO26n *(可选外部检测基线)* | — | — | — | — | ⬜ |
+| YOLO26n *(可选检测基线)* | — | — | — | — | ⬜ |
 
 ---
 
-## 2. 内部消融实验（统一基于 `MobileOne-S2`）
+## 2. 内部消融实验（基于 `MobileOne-S2`）
 
-**设计逻辑**：复用冠军 `MobileOne-S2` 作为 `A1`，通过“单变量渐进叠加”拆解结构模块贡献（`A0–A4` 即过渡到 `HiFUNet-Full`，再精简得到 `HiFUNet-Tiny`），再用“单变量剥离”验证训练策略与监督信号必要性（`S1–S3`）。  
-**预期结果**：`A1 > A0`（跳接门控有效）；`A4 ≥ A3 ≥ A2 ≥ A1`（若某模块无正收益则由 YAML 关闭）；`HiFUNet-Tiny` 减重 26.3% 且精度持平/高于 `HiFUNet-Full`；`A1 > S1`（4-stage 优于单阶段）；`A1` 的 `FI_MAE` 显著低于 `S2`；`A1` 检测 `mAP` 不劣于纯检测 `S3`（差值 `≤ 0.02`）。
+- **目标**：`A0–A4` 单变量叠加验证结构增益（`A4=Full`, `Tiny` 减重 26.3%）；`S1–S3` 单变量剥离验证 4-Stage 与多任务监督。
 
 ### 2A. 结构模块消融
-| 编号 | 配置文件 (`configs/`) | Params (训练/部署) | 单变量改动 | 验证目标 | 状态 |
+| 编号 | 配置文件 (`configs/`) | Params (训练/部署) | 单变量改动 | 预期对比 | 状态 |
 | :--- | :--- | :---: | :--- | :--- | :---: |
-| **A0** | `ablation_a0_mobileone_s2_nogate.yaml` | 6.188M / 6.112M | `skip_attention: false` | 普通 U-Net 无门控基线 | ⬜ |
-| **A1** | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | `SkipAttentionGate (P2, P3)` | 跳接门控净收益 | ✅ |
-| **A2** | `ablation_a2_mobileone_s2_dysample.yaml` | 6.205M / 6.128M | `+ DySample+ (P2–P4)` | 动态采样对齐增益 | ⬜ |
-| **A3** | `ablation_a3_mobileone_s2_dysample_ca.yaml` | 6.208M / 6.131M | `+ CA (P2, P3) + SimAM (P2)` | 坐标与神经元注意力增益 | ⬜ |
-| **A4 (`HiFUNet-Full`)** | `hifunet_full_staged.yaml` *(同 `ablation_a4`)* | 6.254M / 6.177M | `+ 双向 BiFPN + FI_CA + Uncertainty` | 双向融合与自适应权重增益 | ⬜ |
-| **`HiFUNet-Tiny`** | `hifunet_tiny_staged.yaml` | 4.564M / 4.511M | `Full + stage_depths: [2, 8, 6, 1]` | 轻量化剪裁性价比 | ⬜ |
+| **A0** | `ablation_a0_mobileone_s2_nogate.yaml` | 6.188M / 6.112M | `skip_attention: false` | 无门控下界 | ⬜ |
+| **A1** | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | `+ SkipAttentionGate (P2, P3)` | `A1 > A0` | ✅ |
+| **A2** | `ablation_a2_mobileone_s2_dysample.yaml` | 6.205M / 6.128M | `+ DySample+ (P2–P4)` | `A2 ≥ A1` | ⬜ |
+| **A3** | `ablation_a3_mobileone_s2_dysample_ca.yaml` | 6.208M / 6.131M | `+ CA (P2, P3) + SimAM (P2)` | `A3 ≥ A2` | ⬜ |
+| **A4 (`Full`)** | `hifunet_full_staged.yaml` *(同 `ablation_a4`)* | 6.254M / 6.177M | `+ BiFPN + FI_CA + Uncertainty` | `A4 ≥ A3` | ⬜ |
+| **`Tiny`** | `hifunet_tiny_staged.yaml` | 4.564M / 4.511M | `Full + stage_depths: [2, 8, 6, 1]` | 轻量化最佳性价比 | 🔄 |
 
 ### 2B. 训练策略与监督消融
-| 编号 | 配置文件 (`configs/`) | Params | 单变量改动 | 验证目标 | 状态 |
+| 编号 | 配置文件 (`configs/`) | Params | 单变量改动 | 预期对比 | 状态 |
 | :--- | :--- | :---: | :--- | :--- | :---: |
-| **S1** | `ablation_s1_mobileone_s2_single_stage.yaml` | 6.192M | 去掉 `stages`，100 ep 联合训练 | 4-Stage 课程学习必要性 | ⬜ |
-| **S2** | `ablation_s2_mobileone_s2_no_region_att.yaml` | 6.188M | `use_region_attention: false` | 眼/口热图监督必要性 | ⬜ |
-| **S3** | `ablation_s3_mobileone_s2_det_only.yaml` | 6.112M | `with_fi: false`, `loss: detection` | 多任务对检测的影响 | ⬜ |
+| **S1** | `ablation_s1_mobileone_s2_single_stage.yaml` | 6.192M | 去掉 `stages`，100 ep 联合训练 | `A1 > S1` | ⬜ |
+| **S2** | `ablation_s2_mobileone_s2_no_region_att.yaml` | 6.188M | `use_region_attention: false` | `A1 FI_MAE < S2` | ⬜ |
+| **S3** | `ablation_s3_mobileone_s2_det_only.yaml` | 6.112M | `with_fi: false`, `loss: detection` | `\|A1 - S3\| mAP ≤ 0.02` | ⬜ |
 
 ---
 
-## 3. 端侧编译与实测矩阵（对齐 `MANUSCRIPT.md` 阶段二 & 三）
+## 3. 压缩量化与编译转换矩阵（对齐 `MANUSCRIPT.md` 1.3.2–2.3）
 
-**设计逻辑**：参数量不能代表真机耗时；必须经 `reparameterize()` 融合后导出静态 640×640 ONNX，排查 `GridSample` 算子兼容性，并在同一 1890 张验证集上实测真机引擎。  
-**预期结果**：`HiFUNet-Tiny` 在 Jetson Orin Nano (`TensorRT FP16`) / RK3588 (`RKNN`) 上相对 `RepViT-M1.1` 与原版 `MobileOne-S2` 延迟更低、端侧 `mAP` 保持前列；`HiFUNet-Full` 冲击端侧最高精度（若端侧显示 `DySample` 耗时偏高，按 `A2` 结果缩减 `upsample_levels` 或回退 `bilinear`）。
+### 3A. 模型重参数化、剪枝与量化流水线
+> 对入围模型先执行结构融合，再按 `MANUSCRIPT` **先 PTQ、超阈再 QAT** 执行，量化校准集仅从 `train` 抽样。
 
-- **入围模型**：`MobileNetV4`、`MobileOne-S1`、`EfficientFormerV2-S1`、`MobileOne-S2`、`RepViT-M1.1`、`HiFUNet-Tiny`、`HiFUNet-Full`
-- **必记字段**：`Forward Latency (ms)`、`E2E Latency (ms)`（含预处理 + 前向 + NMS + FI Head）、`E2E FPS`、`Edge mAP50-95`、`Edge FI_MAE`、`drowsy Recall`、量化前后精度差 $\Delta\text{mAP}$
+| 阶段编号 | 操作内容 (`MANUSCRIPT` 对应节) | 关键输入 / 配置 | 通过判据 (Gate) | 产物与记录 | 状态 |
+| :--- | :--- | :--- | :--- | :--- | :---: |
+| **C1** | `backbone.reparameterize()` 融合 (`1.3.1`) | `best.pt` 权重 | `PyTorch` 融合前后输出误差 `< 1e-3` | 融合后 `FP32` 权重 | ⬜ |
+| **C2** | 敏感度分析 + 可选剪枝恢复 (`1.3.2–1.3.3`) | `Netron` 拓扑 + `BN Scale`/`L1` | 若再压缩，`KD`/微调后 `ΔmAP ≤ 0.005` | 敏感层白名单 / Params / FLOPs | ⬜ |
+| **C3** | 训练后量化 `PTQ` (`1.3.4`) | `train` 校准集，先 `FP16` 后 `INT8` | 优先过 `FP16`；`INT8 ΔmAP ≤ 0.010` | `PTQ` 量化引擎 + 校准日志 | ⬜ |
+| **C4** | 量化感知训练 `QAT` (`1.3.4` 触发) | 仅当 `INT8 PTQ ΔmAP > 0.010` 启动 | 微调后 `val` 达标，最终跑 `test` 集终测 | `QAT` 权重 + `test` 集终评 | ⬜ |
+
+### 3B. ONNX 导出、算子审计与平台编译转换（阶段 2.1–2.3）
+> 固定静态输入 **`1×3×640×640`**；若 `2.2` Parser 报错（重点排查 `DySample` 的 `GridSample` / `PixelShuffle`），按 `MANUSCRIPT 2.2` 二选一：**编写自定义插件** 或 **YAML 回退 `upsample_type: bilinear` 重训**。
+
+| 入围模型 | 2.1 静态 ONNX 一致性 (`max diff`) | 2.2 算子审计 (`GridSample` 等) | 2.3 目标编译工具与精度 (`TRT` / `RKNN` / `ATC` / `Pulsar2`) | 产物路径 | 状态 |
+| :--- | :---: | :---: | :--- | :--- | :---: |
+| MobileNetV4 | `—` | ⬜ | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
+| MobileOne-S1 | `—` | ⬜ | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
+| EfficientFormerV2-S1 | `—` | ⬜ | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
+| MobileOne-S2 | `—` | ⬜ | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
+| RepViT-M1.1 | `—` | ⬜ | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
+| **HiFUNet-Tiny (Ours)** | `—` | ⬜ *(重点测 DySample)* | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
+| **HiFUNet-Full (Ours)** | `—` | ⬜ *(重点测 DySample)* | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
 
 ---
 
-## 4. 多种子复现与定性审计（投稿收尾）
+## 4. 端侧验证、运行时优化与交付矩阵（对齐 `MANUSCRIPT.md` 阶段三 & 投稿收尾）
 
-- **多种子**：定稿后对 `MobileOne-S2 (A1)` 与 `HiFUNet-Tiny` / `HiFUNet-Full` 各补跑 `seed = 3407, 2026`（凑齐 `n = 3`），报告 `Mean ± SD`。
-- **定性图**：抽取暗光、侧脸、眼镜遮挡与小目标样本，对比预测框、眼/口注意力热图及 Grad-CAM。
+### 4A. 端侧同验证集精度与真机性能实测（阶段 3.1–3.2 & 3.4）
+> **严格执行先精度、后速度**：所有引擎先在 `val`（1890 张）核对与原模型精度一致（`3.1`），再测无优化基线速度（`3.2`）与优化后最终延迟（`3.4`）。
+
+| 模型 | 硬件 / 精度 | `3.1` Edge mAP50-95 (`ΔmAP`) | `3.1` Edge FI_MAE | `3.1` drowsy R | Forward (ms) | E2E (ms) | E2E FPS | Mem / 功耗 | 状态 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| MobileNetV4 | — | — | — | — | — | — | — | — | ⬜ |
+| MobileOne-S1 | — | — | — | — | — | — | — | — | ⬜ |
+| EfficientFormerV2-S1 | — | — | — | — | — | — | — | — | ⬜ |
+| MobileOne-S2 | — | — | — | — | — | — | — | — | ⬜ |
+| RepViT-M1.1 | — | — | — | — | — | — | — | — | ⬜ |
+| **HiFUNet-Tiny (Ours)** | — | — | — | — | — | — | — | — | ⬜ |
+| **HiFUNet-Full (Ours)** | — | — | — | — | — | — | — | — | ⬜ |
+
+### 4B. 端侧优化、多种子复现与最终交付清单（阶段 3.2–3.4）
+| 步骤 | 执行动作 (`MANUSCRIPT` 对应节) | 目标对象 | 验收输出 | 状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| **E1** | 端到端最简基线跑通 (`3.2`) | `HiFUNet-Tiny` / `Full` 引擎 | Pre → Engine → NMS → FI Head 全链路输出正确 | ⬜ |
+| **E2** | Profiler 耗时瓶颈拆解 (`3.3`) | `E1` 基线 | 给出 Pre / Forward / NMS / FI / 拷贝 耗时占比与硬件占用 | ⬜ |
+| **E3** | 运行时优化 (`3.4`) | 针对 `E2` 瓶颈项 | 预处理零拷贝 + 后处理/算子融合 + 并发流调优；`ΔmAP` 无恶化 | ⬜ |
+| **R1** | 多种子统计复现 *(投稿要求)* | `A1 (S2)`, `Tiny`, `Full` | 补跑 `seed = 3407, 2026`（凑齐 `n = 3`），输出 `Mean ± SD` | ⬜ |
+| **R2** | 定性图与最终交付包 (`3.4 交付`) | 暗光/侧脸/眼镜/小人脸样本 | 预测框 + 眼/口热图 + Grad-CAM；交付引擎、配置、环境与报告 | ⬜ |
 
 ---
 
-## 5. 运行指令与配置开关速查
+## 5. 执行速查
 
 ```bash
 cd /mnt/e/workspace/MicroZoo/.myrepo/fatigue_detection
 
-# 1. 结构冒烟检查
+# 结构与参数自检
 python test.py --config configs/hifunet_tiny_staged.yaml
 python test.py --config configs/hifunet_full_staged.yaml
 
-# 2. 按优先级依次启动训练
+# 按序运行（对比 → 消融）
 python train.py --config configs/hifunet_tiny_staged.yaml
 python train.py --config configs/hifunet_full_staged.yaml
+python train.py --config configs/hifunet_detection_fi_mobileone_s1_staged.yaml
 python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml
 python train.py --config configs/ablation_a2_mobileone_s2_dysample.yaml
 python train.py --config configs/ablation_a3_mobileone_s2_dysample_ca.yaml
 python train.py --config configs/ablation_s1_mobileone_s2_single_stage.yaml
 python train.py --config configs/ablation_s2_mobileone_s2_no_region_att.yaml
 python train.py --config configs/ablation_s3_mobileone_s2_det_only.yaml
-python train.py --config configs/hifunet_detection_fi_mobileone_s1_staged.yaml
 ```
 
-**常用 YAML 开关**：
-- `model.backbone.name` / `stage_depths`
-- `model.upsample_type` (`bilinear` / `dysample`) / `upsample_levels` / `dysample_style` (`lp` / `pl`) / `dysample_dyscope`
-- `model.skip_attention` / `skip_attention_levels` / `coordinate_attention_levels` / `eca_levels` / `simam_levels`
-- `model.fusion_mode` (`concat` / `weighted`) / `bidirectional_fusion`
-- `model.with_fi` / `use_region_attention` / `fi_coordinate_attention` / `loss.weighting_mode` (`fixed` / `uncertainty`)
+| 配置开关组 | 核心键名 |
+| :--- | :--- |
+| **Backbone** | `model.backbone.name` / `stage_depths` / `widths` |
+| **Upsample & Fusion** | `model.upsample_type` (`bilinear`\|`dysample`) / `upsample_levels` / `fusion_mode` (`concat`\|`weighted`) / `bidirectional_fusion` |
+| **Attention** | `model.skip_attention` / `skip_attention_levels` / `coordinate_attention_levels` / `eca_levels` / `simam_levels` |
+| **FI & Loss** | `model.with_fi` / `use_region_attention` / `fi_coordinate_attention` / `loss.weighting_mode` (`fixed`\|`uncertainty`) |
