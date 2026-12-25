@@ -1,7 +1,7 @@
 # HiFUNet 实验与端侧验证矩阵
 
 > 全局基准：**640×640 输入 · 固定 `train/val(1890)/test` 划分 · `configs/*.yaml` 驱动**。  
-> 端侧流程对齐 [MANUSCRIPT.md](../../../docs/MANUSCRIPT.md)；自研结构推导见 [第二周日报](../../../.report/week2/日报.md)。
+> 项目工作总纲与环境约束见 [AGENTS.md](../AGENTS.md)；配置字段字典见 [configs/.config.example](../configs/.config.example)。
 
 ```mermaid
 flowchart LR
@@ -55,22 +55,22 @@ flowchart LR
 
 ---
 
-## 3. 压缩量化与编译转换矩阵（对齐 `MANUSCRIPT.md` 1.3.2–2.3）
+## 3. 压缩量化与编译转换矩阵
 
 ### 3A. 模型重参数化、剪枝与量化流水线
-> 对入围模型先执行结构融合，再按 `MANUSCRIPT` **先 PTQ、超阈再 QAT** 执行，量化校准集仅从 `train` 抽样。
+> 对入围模型先执行结构融合，再按 **先 PTQ、超阈再 QAT** 执行，量化校准集仅从 `train` 抽样。
 
-| 阶段编号 | 操作内容 (`MANUSCRIPT` 对应节) | 关键输入 / 配置 | 通过判据 (Gate) | 产物与记录 | 状态 |
+| 阶段编号 | 操作内容 | 关键输入 / 配置 | 通过判据 (Gate) | 产物与记录 | 状态 |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **C1** | `backbone.reparameterize()` 融合 (`1.3.1`) | `best.pt` 权重 | `PyTorch` 融合前后输出误差 `< 1e-3` | 融合后 `FP32` 权重 | ⬜ |
-| **C2** | 敏感度分析 + 可选剪枝恢复 (`1.3.2–1.3.3`) | `Netron` 拓扑 + `BN Scale`/`L1` | 若再压缩，`KD`/微调后 `ΔmAP ≤ 0.005` | 敏感层白名单 / Params / FLOPs | ⬜ |
-| **C3** | 训练后量化 `PTQ` (`1.3.4`) | `train` 校准集，先 `FP16` 后 `INT8` | 优先过 `FP16`；`INT8 ΔmAP ≤ 0.010` | `PTQ` 量化引擎 + 校准日志 | ⬜ |
-| **C4** | 量化感知训练 `QAT` (`1.3.4` 触发) | 仅当 `INT8 PTQ ΔmAP > 0.010` 启动 | 微调后 `val` 达标，最终跑 `test` 集终测 | `QAT` 权重 + `test` 集终评 | ⬜ |
+| **C1** | `backbone.reparameterize()` 结构融合 | `best.pt` 权重 | `PyTorch` 融合前后输出误差 `< 1e-3` | 融合后 `FP32` 权重 | ⬜ |
+| **C2** | 敏感度分析 + 可选剪枝恢复 | `Netron` 拓扑 + `BN Scale`/`L1` | 若再压缩，`KD`/微调后 `ΔmAP ≤ 0.005` | 敏感层白名单 / Params / FLOPs | ⬜ |
+| **C3** | 训练后量化 `PTQ` | `train` 校准集，先 `FP16` 后 `INT8` | 优先过 `FP16`；`INT8 ΔmAP ≤ 0.010` | `PTQ` 量化引擎 + 校准日志 | ⬜ |
+| **C4** | 量化感知训练 `QAT` *(按需触发)* | 仅当 `INT8 PTQ ΔmAP > 0.010` 启动 | 微调后 `val` 达标，最终跑 `test` 集终测 | `QAT` 权重 + `test` 集终评 | ⬜ |
 
-### 3B. ONNX 导出、算子审计与平台编译转换（阶段 2.1–2.3）
-> 固定静态输入 **`1×3×640×640`**；若 `2.2` Parser 报错（重点排查 `DySample` 的 `GridSample` / `PixelShuffle`），按 `MANUSCRIPT 2.2` 二选一：**编写自定义插件** 或 **YAML 回退 `upsample_type: bilinear` 重训**。
+### 3B. ONNX 导出、算子审计与平台编译转换
+> 固定静态输入 **`1×3×640×640`**；若 Parser 报错（重点排查 `DySample` 的 `GridSample` / `PixelShuffle`），二选一处理：**编写自定义算子插件** 或 **YAML 回退 `upsample_type: bilinear` 重训**。
 
-| 入围模型 | 2.1 静态 ONNX 一致性 (`max diff`) | 2.2 算子审计 (`GridSample` 等) | 2.3 目标编译工具与精度 (`TRT` / `RKNN` / `ATC` / `Pulsar2`) | 产物路径 | 状态 |
+| 入围模型 | 静态 ONNX 一致性 (`max diff`) | 算子审计 (`GridSample` 等) | 目标编译工具与精度 (`TRT` / `RKNN` / `ATC` / `Pulsar2`) | 产物路径 | 状态 |
 | :--- | :---: | :---: | :--- | :--- | :---: |
 | MobileNetV4 | `—` | ⬜ | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
 | MobileOne-S1 | `—` | ⬜ | `TensorRT (FP16)` / `RKNN (FP16/INT8)` | — | ⬜ |
@@ -82,12 +82,12 @@ flowchart LR
 
 ---
 
-## 4. 端侧验证、运行时优化与交付矩阵（对齐 `MANUSCRIPT.md` 阶段三 & 投稿收尾）
+## 4. 端侧验证、运行时优化与交付矩阵
 
-### 4A. 端侧同验证集精度与真机性能实测（阶段 3.1–3.2 & 3.4）
-> **严格执行先精度、后速度**：所有引擎先在 `val`（1890 张）核对与原模型精度一致（`3.1`），再测无优化基线速度（`3.2`）与优化后最终延迟（`3.4`）。
+### 4A. 端侧同验证集精度与真机性能实测
+> **严格执行先精度、后速度**：所有引擎先在 `val`（1890 张）核对与原模型精度一致，再测无优化基线速度与优化后最终延迟。
 
-| 模型 | 硬件 / 精度 | `3.1` Edge mAP50-95 (`ΔmAP`) | `3.1` Edge FI_MAE | `3.1` drowsy R | Forward (ms) | E2E (ms) | E2E FPS | Mem / 功耗 | 状态 |
+| 模型 | 硬件 / 精度 | Edge mAP50-95 (`ΔmAP`) | Edge FI_MAE | drowsy R | Forward (ms) | E2E (ms) | E2E FPS | Mem / 功耗 | 状态 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | MobileNetV4 | — | — | — | — | — | — | — | — | ⬜ |
 | MobileOne-S1 | — | — | — | — | — | — | — | — | ⬜ |
@@ -97,23 +97,22 @@ flowchart LR
 | **HiFUNet-Tiny (Ours)** | — | — | — | — | — | — | — | — | ⬜ |
 | **HiFUNet-Full (Ours)** | — | — | — | — | — | — | — | — | ⬜ |
 
-### 4B. 端侧优化、多种子复现与最终交付清单（阶段 3.2–3.4）
-| 步骤 | 执行动作 (`MANUSCRIPT` 对应节) | 目标对象 | 验收输出 | 状态 |
+### 4B. 端侧优化、多种子复现与最终交付清单
+| 步骤 | 执行动作 | 目标对象 | 验收输出 | 状态 |
 | :--- | :--- | :--- | :--- | :---: |
-| **E1** | 端到端最简基线跑通 (`3.2`) | `HiFUNet-Tiny` / `Full` 引擎 | Pre → Engine → NMS → FI Head 全链路输出正确 | ⬜ |
-| **E2** | Profiler 耗时瓶颈拆解 (`3.3`) | `E1` 基线 | 给出 Pre / Forward / NMS / FI / 拷贝 耗时占比与硬件占用 | ⬜ |
-| **E3** | 运行时优化 (`3.4`) | 针对 `E2` 瓶颈项 | 预处理零拷贝 + 后处理/算子融合 + 并发流调优；`ΔmAP` 无恶化 | ⬜ |
+| **E1** | 端到端最简基线跑通 | `HiFUNet-Tiny` / `Full` 引擎 | Pre → Engine → NMS → FI Head 全链路输出正确 | ⬜ |
+| **E2** | Profiler 耗时瓶颈拆解 | `E1` 基线 | 给出 Pre / Forward / NMS / FI / 拷贝 耗时占比与硬件占用 | ⬜ |
+| **E3** | 运行时优化 | 针对 `E2` 瓶颈项 | 预处理零拷贝 + 后处理/算子融合 + 并发流调优；`ΔmAP` 无恶化 | ⬜ |
 | **R1** | 多种子统计复现 *(投稿要求)* | `A1 (S2)`, `Tiny`, `Full` | 补跑 `seed = 3407, 2026`（凑齐 `n = 3`），输出 `Mean ± SD` | ⬜ |
-| **R2** | 定性图与最终交付包 (`3.4 交付`) | 暗光/侧脸/眼镜/小人脸样本 | 预测框 + 眼/口热图 + Grad-CAM；交付引擎、配置、环境与报告 | ⬜ |
+| **R2** | 定性图与最终交付包 | 暗光/侧脸/眼镜/小人脸样本 | 预测框 + 眼/口热图 + Grad-CAM；交付引擎、配置、环境与报告 | ⬜ |
 
 ---
 
 ## 5. 执行速查
 
 ```bash
-cd /mnt/e/workspace/MicroZoo/.myrepo/fatigue_detection
-
-# 结构与参数自检
+# 在仓库根目录执行
+# 1. 结构与参数自检
 python test.py --config configs/hifunet_tiny_staged.yaml
 python test.py --config configs/hifunet_full_staged.yaml
 
