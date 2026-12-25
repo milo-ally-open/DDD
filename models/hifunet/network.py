@@ -21,7 +21,18 @@ class HiFUNet(nn.Module):
         skip_attention: bool = True,
         skip_attention_levels=("P2", "P3"),
         coordinate_attention_levels=(),
+        eca_levels=(),
+        simam_levels=(),
+        upsample_type: str = "bilinear",
+        upsample_levels=None,
+        dysample_groups: int = 4,
+        dysample_style: str = "lp",
+        dysample_dyscope: bool = True,
+        fusion_mode: str = "concat",
+        bidirectional_fusion: bool = False,
         use_region_attention: bool = True,
+        fi_coordinate_attention: bool = False,
+        head_channels: int | None = None,
     ) -> None:
         super().__init__()
         if backbone is None:
@@ -43,22 +54,33 @@ class HiFUNet(nn.Module):
             fusion_channels=fusion_channels,
             skip_attention_levels=skip_attention_levels if skip_attention else (),
             coordinate_attention_levels=coordinate_attention_levels,
+            eca_levels=eca_levels,
+            simam_levels=simam_levels,
+            upsample_type=upsample_type,
+            upsample_levels=upsample_levels,
+            dysample_groups=dysample_groups,
+            dysample_style=dysample_style,
+            dysample_dyscope=dysample_dyscope,
+            fusion_mode=fusion_mode,
+            bidirectional_fusion=bidirectional_fusion,
         )
+        resolved_head_channels = int(head_channels) if head_channels is not None else fusion_channels
         self.roi_size = roi_size
         self.backbone_name = getattr(self.backbone, "backbone_name", type(self.backbone).__name__)
         self.out_channels = (fusion_channels,) * len(self.backbone.out_channels)
         self.out_strides = self.backbone.out_strides
         self.face_detection_head = FaceDetectionHead(
             in_channels=fusion_channels,
-            hidden_channels=fusion_channels,
+            hidden_channels=resolved_head_channels,
             num_classes=num_classes,
         )
         self.fatigue_index_head = (
             FatigueIndexHead(
                 in_channels=fusion_channels,
-                hidden_channels=fusion_channels,
+                hidden_channels=resolved_head_channels,
                 roi_size=roi_size,
                 use_region_attention=use_region_attention,
+                use_coordinate_attention=fi_coordinate_attention,
             )
             if with_fi
             else None

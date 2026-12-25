@@ -42,7 +42,7 @@ def _seed_everything(seed, deterministic):
     torch.backends.cudnn.benchmark = not deterministic
 
 
-def _build_optimizer(model, config):
+def _build_optimizer(model, config, criterion=None):
     optimizer_config = config.copy()
     name = optimizer_config.pop("name").casefold()
     learning_rate = optimizer_config.pop("learning_rate")
@@ -64,6 +64,12 @@ def _build_optimizer(model, config):
         {"params": parameters, "lr": learning_rate, "module_name": module_name}
         for module_name, parameters in grouped_parameters.items()
     ]
+    if criterion is not None:
+        criterion_params = [p for p in criterion.parameters() if p.requires_grad]
+        if criterion_params:
+            parameter_groups.append(
+                {"params": criterion_params, "lr": learning_rate, "module_name": "criterion"}
+            )
     return optimizer_classes[name](
         parameter_groups, lr=learning_rate, weight_decay=weight_decay, **optimizer_config
     )
@@ -340,8 +346,9 @@ def _checkpoint_payload(
     best_map,
     best_fi_mae=None,
     detection_reference_map=None,
+    criterion_state=None,
 ):
-    return {
+    payload = {
         "epoch": epoch,
         "model": model_state,
         "optimizer": optimizer.state_dict() if optimizer is not None else None,
@@ -355,6 +362,9 @@ def _checkpoint_payload(
         "best_fi_mae": best_fi_mae,
         "detection_reference_map50_95": detection_reference_map,
     }
+    if criterion_state:
+        payload["criterion"] = criterion_state
+    return payload
 
 
 def _atomic_torch_save(payload, path):
@@ -382,7 +392,13 @@ def _save_checkpoint(
     best_map,
     best_fi_mae=None,
     detection_reference_map=None,
+    criterion=None,
 ):
+    criterion_state = (
+        {key: value.detach().cpu() for key, value in criterion.state_dict().items()}
+        if criterion is not None and any(True for _ in criterion.parameters())
+        else None
+    )
     _atomic_torch_save(
         _checkpoint_payload(
             epoch,
@@ -397,6 +413,7 @@ def _save_checkpoint(
             best_map,
             best_fi_mae,
             detection_reference_map,
+            criterion_state=criterion_state,
         ),
         path,
     )
@@ -517,8 +534,8 @@ def main():
     stages = _prepare_stages(optimization, model)
     loss_config = config["loss"].copy()
     loss_name = loss_config.pop("name")
-    criterion = build_loss(loss_name, **loss_config)
-    optimizer = _build_optimizer(model, optimization["optimizer"])
+    criterion = build_loss(loss_name, **loss_config).to(device)
+    optimizer = _build_optimizer(model, optimization["optimizer"], criterion=criterion)
     epochs = optimization["epochs"]
     scheduler = None if stages else _build_scheduler(optimizer, optimization["scheduler"], epochs)
     if stages:
@@ -550,12 +567,24 @@ def main():
         )
 
     total_parameters, trainable_parameters = _count_parameters(model)
+    neck = getattr(model, "neck", None)
+    neck_summary = (
+        f"upsample={getattr(neck, 'upsample_type', 'bilinear')}"
+        f"({sorted(getattr(neck, 'upsample_levels', ())) or 'none'}), "
+        f"fusion={getattr(neck, 'fusion_mode', 'concat')}, "
+        f"bi={getattr(neck, 'bidirectional_fusion', False)}"
+    ) if neck is not None else "n/a"
+    weighting_mode = getattr(criterion, "weighting_mode", "fixed")
+    backbone_cfg = model_config.get("backbone", "default")
+    backbone_desc = backbone_cfg.get("name", "default") if isinstance(backbone_cfg, dict) else backbone_cfg
     print(
-        f"\nExperiment: {config['experiment']['name']} | model={model_name} | loss={loss_name}\n"
+        f"\nExperiment: {config['experiment']['name']} | model={model_name} "
+        f"(backbone={backbone_desc}) | loss={loss_name} ({weighting_mode})\n"
         f"Device: {device} | image_size={data_config['image_size']} | classes={class_names}\n"
         f"Train: {len(train_dataset)} images, {len(train_loader)} batches/epoch, batch={data_config['batch_size']}\n"
         f"Validation: {len(validation_dataset) if validation_dataset is not None else 'disabled'} images\n"
         f"Model parameters: {total_parameters:,} total / {trainable_parameters:,} trainable | epochs={epochs}\n"
+        f"Neck architecture: {neck_summary}\n"
         f"Backbone initialization: {'pretrained checkpoint loaded' if getattr(model.backbone, 'pretrained_loaded', False) else 'Kaiming/default initialization'}\n"
         f"AMP: {amp_dtype_name if amp_enabled else 'off'} | channels_last={channels_last} | "
         f"workers={data_config['num_workers']} persistent={data_config['persistent_workers']}\n"
@@ -614,6 +643,8 @@ def main():
             recovered_newer_best = False
 
         model.load_state_dict(resume_checkpoint["model"])
+        if resume_checkpoint.get("criterion") is not None:
+            criterion.load_state_dict(resume_checkpoint["criterion"])
         if resume_checkpoint.get("optimizer") is not None:
             optimizer.load_state_dict(resume_checkpoint["optimizer"])
         if scheduler is not None and resume_checkpoint.get("scheduler") is not None:
@@ -822,6 +853,9 @@ def main():
             f"optimizer_steps={train_metrics['optimizer_steps']} "
             f"skipped={train_metrics['skipped_updates']}"
         )
+        if getattr(criterion, "weighting_mode", "fixed") == "uncertainty" and getattr(criterion, "log_vars", None) is not None:
+            log_vars = ", ".join(f"{val:.3f}" for val in criterion.log_vars.detach().cpu().tolist())
+            summary += f" | log_vars=[{log_vars}]"
         row = {
             "epoch": epoch,
             "stage": stage_name or "standard",
@@ -948,6 +982,7 @@ def main():
             best_map,
             best_fi_mae,
             detection_reference_map,
+            criterion=criterion,
         )
         if improved_best:
             _save_checkpoint(
@@ -964,6 +999,7 @@ def main():
                 best_map,
                 best_fi_mae,
                 detection_reference_map,
+                criterion=criterion,
             )
         print(summary, flush=True)
         print(

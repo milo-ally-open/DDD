@@ -96,6 +96,28 @@ def save_validation_previews(images, targets, predictions, class_names, output_d
     )
 
 
+def _style_axis(axis, grid_axis="both"):
+    axis.spines["top"].set_visible(False)
+    axis.spines["right"].set_visible(False)
+    if grid_axis:
+        axis.grid(axis=grid_axis, alpha=0.22, linestyle="-", linewidth=0.6)
+
+
+def _stage_spans(rows):
+    """Return contiguous (start_epoch, end_epoch, stage_name) spans for multi-stage runs."""
+    spans = []
+    for row in rows:
+        stage = row.get("stage")
+        epoch = row.get("epoch")
+        if not stage or stage == "standard" or epoch is None:
+            continue
+        if spans and spans[-1][2] == stage:
+            spans[-1] = (spans[-1][0], epoch, stage)
+        else:
+            spans.append((epoch, epoch, stage))
+    return spans if len(spans) > 1 else []
+
+
 def save_label_distribution(dataset_root, output_dir, num_classes, class_names):
     dataset_root, output_dir = Path(dataset_root), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -120,15 +142,16 @@ def save_label_distribution(dataset_root, output_dir, num_classes, class_names):
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
     labels = [class_names[index] for index in range(num_classes)]
     axes[0].bar(labels, class_counts, color=[np.array(COLORS[i % len(COLORS)]) / 255 for i in range(num_classes)])
-    axes[0].set_title("Instances per class")
+    axes[0].set_title("Instances per class", fontweight="bold")
     axes[0].set_ylabel("Bounding boxes")
+    _style_axis(axes[0], grid_axis="y")
     for index, value in enumerate(class_counts):
-        axes[0].text(index, value, str(value), ha="center", va="bottom")
+        axes[0].text(index, value, str(value), ha="center", va="bottom", fontsize=9)
 
     if centers:
         center_array = np.asarray(centers)
         axes[1].hist2d(center_array[:, 0], center_array[:, 1], bins=30, range=[[0, 1], [0, 1]], cmap="Blues")
-    axes[1].set_title("Normalized box centers")
+    axes[1].set_title("Normalized box centers", fontweight="bold")
     axes[1].set_xlabel("x center")
     axes[1].set_ylabel("y center")
     axes[1].set_xlim(0, 1)
@@ -138,15 +161,15 @@ def save_label_distribution(dataset_root, output_dir, num_classes, class_names):
     if sizes:
         size_array = np.asarray(sizes)
         axes[2].scatter(size_array[:, 0], size_array[:, 1], s=5, alpha=0.18, color="#277da1")
-    axes[2].set_title("Normalized width × height")
+    axes[2].set_title("Normalized width × height", fontweight="bold")
     axes[2].set_xlabel("box width")
     axes[2].set_ylabel("box height")
     axes[2].set_xlim(0, 1)
     axes[2].set_ylim(0, 1)
-    axes[2].grid(alpha=0.2)
-    fig.suptitle(f"Dataset labels overview · {len(sizes):,} boxes")
+    _style_axis(axes[2], grid_axis="both")
+    fig.suptitle(f"Dataset labels overview · {len(sizes):,} boxes", fontweight="bold")
     fig.tight_layout()
-    fig.savefig(output_dir / "labels.jpg", dpi=180, bbox_inches="tight")
+    fig.savefig(output_dir / "labels.jpg", dpi=200, bbox_inches="tight")
     plt.close(fig)
 
     fig, axis = plt.subplots(figsize=(6, 5))
@@ -154,7 +177,7 @@ def save_label_distribution(dataset_root, output_dir, num_classes, class_names):
         axis.hist2d(size_array[:, 0], size_array[:, 1], bins=40, range=[[0, 1], [0, 1]], cmap="magma")
     axis.set(title="Bounding-box size distribution", xlabel="Normalized width", ylabel="Normalized height")
     fig.tight_layout()
-    fig.savefig(output_dir / "box_distribution.png", dpi=180, bbox_inches="tight")
+    fig.savefig(output_dir / "box_distribution.png", dpi=200, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -188,7 +211,9 @@ def save_results_plot(rows, output_dir):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     epochs = [row["epoch"] for row in rows]
-    fig, axes = plt.subplots(2, 4, figsize=(19, 8))
+    stage_spans = _stage_spans(rows)
+    stage_tints = ("#f8fafc", "#fefce8", "#f0fdfa", "#f5f3ff")
+    fig, axes = plt.subplots(2, 4, figsize=(20, 8.5))
     series = [
         ("train/total_loss", "Total training loss"),
         ("train/box_loss", "Box regression loss"),
@@ -202,12 +227,40 @@ def save_results_plot(rows, output_dir):
     for axis, (key, title) in zip(axes.flat, series):
         values = [row.get(key) for row in rows]
         valid = [
-            (epoch, value)
+            (epoch, float(value))
             for epoch, value in zip(epochs, values)
             if value is not None and np.isfinite(float(value))
         ]
+        if not valid and key in ("val/fi_mae", "lr"):
+            axis.set_visible(False)
+            continue
+
+        for span_index, (start_ep, end_ep, _) in enumerate(stage_spans):
+            axis.axvspan(start_ep - 0.5, end_ep + 0.5, color=stage_tints[span_index % len(stage_tints)], zorder=0)
+            if span_index > 0:
+                axis.axvline(start_ep - 0.5, color="#94a3b8", linestyle=":", linewidth=0.9, zorder=1)
+
         if valid:
-            axis.plot([item[0] for item in valid], [item[1] for item in valid], label=key.split("/")[-1])
+            axis.plot(
+                [item[0] for item in valid],
+                [item[1] for item in valid],
+                color="#1f77b4",
+                linewidth=1.8,
+                label=key.split("/")[-1],
+                zorder=3,
+            )
+            if key == "val/fi_mae":
+                best_ep, best_val = min(valid, key=lambda item: item[1])
+                axis.scatter([best_ep], [best_val], color="#1f77b4", s=26, zorder=4)
+                axis.annotate(
+                    f"min {best_val:.4f}@{best_ep}",
+                    xy=(best_ep, best_val),
+                    xytext=(-6, 8),
+                    textcoords="offset points",
+                    ha="right",
+                    fontsize=7.5,
+                    color="#1e3a8a",
+                )
         validation_key = {
             "train/box_loss": "val/box_loss",
             "train/classification_loss": "val/classification_loss",
@@ -216,7 +269,7 @@ def save_results_plot(rows, output_dir):
         }.get(key)
         if validation_key:
             validation_values = [
-                (row["epoch"], row.get(validation_key))
+                (row["epoch"], float(row[validation_key]))
                 for row in rows
                 if row.get(validation_key) is not None
                 and np.isfinite(float(row[validation_key]))
@@ -225,29 +278,59 @@ def save_results_plot(rows, output_dir):
                 axis.plot(
                     [item[0] for item in validation_values],
                     [item[1] for item in validation_values],
+                    color="#e67e22",
                     linestyle="--",
+                    linewidth=1.6,
                     label=validation_key.split("/")[-1],
+                    zorder=3,
                 )
         if key == "metrics/mAP50":
-            other = [(row["epoch"], row.get("metrics/mAP50-95")) for row in rows if row.get("metrics/mAP50-95") is not None]
+            other = [
+                (row["epoch"], float(row["metrics/mAP50-95"]))
+                for row in rows
+                if row.get("metrics/mAP50-95") is not None and np.isfinite(float(row["metrics/mAP50-95"]))
+            ]
             if other:
-                axis.plot([item[0] for item in other], [item[1] for item in other], label="mAP50-95")
+                axis.plot(
+                    [item[0] for item in other],
+                    [item[1] for item in other],
+                    color="#d62728",
+                    linewidth=1.8,
+                    label="mAP50-95",
+                    zorder=3,
+                )
+                best_ep, best_val = max(other, key=lambda item: item[1])
+                axis.scatter([best_ep], [best_val], color="#d62728", s=26, zorder=4)
+                axis.annotate(
+                    f"peak {best_val:.4f}@{best_ep}",
+                    xy=(best_ep, best_val),
+                    xytext=(-6, -12),
+                    textcoords="offset points",
+                    ha="right",
+                    fontsize=7.5,
+                    color="#7f1d1d",
+                )
         if key == "metrics/precision":
-            for metric_key, label in (("metrics/recall", "recall"),):
-                other = [(row["epoch"], row.get(metric_key)) for row in rows if row.get(metric_key) is not None]
-                if other:
-                    axis.plot([item[0] for item in other], [item[1] for item in other], label=label)
-        if not valid and key == "val/fi_mae":
-            axis.set_visible(False)
-            continue
-        if not valid and key == "lr":
-            axis.set_visible(False)
-            continue
-        axis.set_title(title)
+            other = [
+                (row["epoch"], float(row["metrics/recall"]))
+                for row in rows
+                if row.get("metrics/recall") is not None and np.isfinite(float(row["metrics/recall"]))
+            ]
+            if other:
+                axis.plot(
+                    [item[0] for item in other],
+                    [item[1] for item in other],
+                    color="#2ca02c",
+                    linewidth=1.6,
+                    label="recall",
+                    zorder=3,
+                )
+        axis.set_title(title, fontweight="bold", fontsize=11)
         axis.set_xlabel("Epoch")
-        axis.grid(alpha=0.25)
-        axis.legend(loc="best")
-    fig.suptitle("Training and validation metrics")
+        _style_axis(axis, grid_axis="both")
+        axis.legend(loc="best", frameon=False, fontsize=8.5)
+    stage_note = f" · {len(stage_spans)} curriculum stages" if stage_spans else ""
+    fig.suptitle(f"Training and validation metrics (epoch 1-{epochs[-1]}{stage_note})", fontweight="bold", fontsize=13)
     fig.tight_layout()
-    fig.savefig(output_dir / "results.png", dpi=180, bbox_inches="tight")
+    fig.savefig(output_dir / "results.png", dpi=200, bbox_inches="tight")
     plt.close(fig)

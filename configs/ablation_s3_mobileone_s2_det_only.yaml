@@ -1,0 +1,130 @@
+experiment:
+  name: ablation_s3_mobileone_s2_det_only_100ep
+runtime:
+  device: auto
+  seed: 42
+  deterministic: false
+model:
+  name: hifunet
+  num_classes: 2
+  backbone:
+    name: mobileone_s2
+    pretrained: true
+    normalize_input: true
+    input_mean:
+    - 0.485
+    - 0.456
+    - 0.406
+    input_std:
+    - 0.229
+    - 0.224
+    - 0.225
+    checkpoint_path: null
+    strict_checkpoint: true
+    min_loaded_fraction: 1.0
+    pretrained_download_retries: 3
+  fusion_channels: 64
+  roi_size: 14
+  norm_eval: true
+  with_fi: false
+  skip_attention: true
+  skip_attention_levels:
+  - P2
+  - P3
+  coordinate_attention_levels: []
+  use_region_attention: false
+data:
+  root: ../../.data/RoboflowDDD-YOLO26n-fatigue-aux
+  image_size: 640
+  padding_value: 114
+  train_split: train
+  batch_size: 6
+  num_workers: 2
+  persistent_workers: true
+  prefetch_factor: 2
+  shuffle: true
+  pin_memory: true
+  drop_last: false
+  landmarks:
+    enabled: false
+    format: mediapipe_478_xy_norm
+  augmentation:
+    enabled: true
+    horizontal_flip: 0.5
+    affine:
+      probability: 0.5
+      degrees: 0.0
+      scale:
+      - 0.95
+      - 1.05
+      translate: 0.025
+      min_visibility: 0.9
+    color_jitter:
+      probability: 0.8
+      brightness: 0.12
+      contrast: 0.12
+      saturation: 0.08
+      hue: 0.02
+loss:
+  name: detection
+  classification_loss: focal
+  focal_alpha: 0.25
+  focal_gamma: 2.0
+  box_loss: smooth_l1
+  box_loss_beta: 1.0
+optimization:
+  epochs: 100
+  detection_noninferiority_drop: 0.02
+  early_stopping:
+    enabled: true
+    monitor: metrics/mAP50-95
+    mode: max
+    patience: 15
+    min_delta: 0.001
+    start_epoch: 50
+  gradient_clip_norm: 5.0
+  amp: true
+  amp_dtype: bfloat16
+  channels_last: true
+  optimizer:
+    name: adamw
+    learning_rate: 0.0001
+    weight_decay: 0.0001
+    betas:
+    - 0.9
+    - 0.999
+  scheduler:
+    name: cosine
+    min_learning_rate: 1.0e-06
+checkpoint:
+  output_dir: ../../.data/runs/ablation_s3_mobileone_s2_det_only_100ep/hifunet_detection_fi
+  resume_from: ../../.data/runs/ablation_s3_mobileone_s2_det_only_100ep/hifunet_detection_fi
+evaluation:
+  enabled: true
+  interval: 1
+  split: val
+  checkpoint: null
+  confidence_threshold: 0.25
+  map_confidence_threshold: 0.001
+  nms_iou_threshold: 0.6
+  confusion_iou_threshold: 0.5
+  max_detections: 300
+  pre_nms_topk: 1000
+  iou_thresholds:
+  - 0.5
+  - 0.55
+  - 0.6
+  - 0.65
+  - 0.7
+  - 0.75
+  - 0.8
+  - 0.85
+  - 0.9
+  - 0.95
+logging:
+  batch_interval: 10
+  progress_bar_width: 24
+plots:
+  enabled: true
+  max_train_batches: 2
+  max_val_batches: 2

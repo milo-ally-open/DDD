@@ -12,19 +12,33 @@ runtime:
 model:
   name: hifunet                # hifunet | hrnet
   num_classes: 2
-  # HiFUNet encoder: native PyTorch MobileNetV4-Conv-S; outputs C2-C5 at strides 4/8/16/32.
-  backbone_width_mult: 1.0     # scale encoder channels; e.g. 0.75 or 0.5 for smaller variants
+  # Encoder family: mobilenetv4 | mobileone | mobileone_s0 | mobileone_s1 | mobileone_s2 | efficientformerv2_s1 | emov2_5m | repvit_m1_1
+  backbone: mobilenetv4
+  backbone_width_mult: 1.0     # MobileNetV4 width multiplier; omit or leave 1.0 for other backbones
+  # Optional MobileOne overrides (used by HiFUNet-Tiny / structural ablations):
+  # stage_depths: [2, 8, 6, 1] # trims deeper stages while retaining exact prefix pretrained weights
+  # widths: [1.5, 1.5, 2.5, 4.0]
   # HiFUNet decoder/head width. Depthwise-separable refinement keeps high-resolution P2 affordable.
   fusion_channels: 64
-  # For HRNet, remove backbone_width_mult and replace fusion_channels with neck_channels: 256 and num_levels: 5.
-  # Shared model options:
+  # For HRNet, remove MobileNet/MobileOne keys and replace fusion_channels with neck_channels: 256 and num_levels: 5.
+  # Decoder & attention options (all independently configurable for ablations):
   roi_size: 14
-  norm_eval: false             # train MobileNetV4 BatchNorm statistics when training from scratch
-  with_fi: true                 # false for detection-only; true for detection + FI
-  skip_attention: true          # Required HiFUNet default; false only in a named no-gate ablation
+  norm_eval: false             # keep BatchNorm trainable when fine-tuning/training on face batches
+  with_fi: true                # false for detection-only; true for detection + FI
+  skip_attention: true         # semantic skip gates (identity-initialized); false for plain U-Net ablation
   skip_attention_levels: [P2, P3]
-  coordinate_attention_levels: [] # empty or e.g. [P2]; keep as a separate ablation
-  use_region_attention: true     # FI profiles predict eye/mouth maps and use them for local pooling
+  coordinate_attention_levels: [] # e.g. [P2, P3]
+  eca_levels: []                  # e.g. [P4, P5]
+  simam_levels: []                # e.g. [P2]
+  upsample_type: bilinear         # bilinear | dysample
+  # upsample_levels: [P2, P3, P4] # defaults to all decoder upsample transitions when omitted
+  # dysample_groups: 4
+  # dysample_style: lp            # lp | pl
+  # dysample_dyscope: true
+  fusion_mode: concat             # concat | weighted (FastNormalizedFusion)
+  bidirectional_fusion: false     # adds lightweight BiFPN-style P2->P5 bottom-up path
+  use_region_attention: true      # FI head predicts eye/mouth maps and uses them for local pooling
+  fi_coordinate_attention: false  # optional Coordinate Attention inside the 14x14 FI RoI encoder
 
 data:
   root: ../../.data/RoboflowDDD-YOLO26n-fatigue-aux
@@ -60,6 +74,8 @@ data:
 
 loss:
   name: multitask              # detection | multitask
+  weighting_mode: fixed        # fixed | uncertainty (homoscedastic Kendall task weighting)
+  uncertainty_clamp: 4.0       # clamp range [-c, c] for learned log_vars when weighting_mode: uncertainty
   classification_loss: focal   # focal | bce
   focal_alpha: 0.25
   focal_gamma: 2.0

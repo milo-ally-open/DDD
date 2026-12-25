@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 from .efficientformerv2 import EfficientFormerV2S1
 from .emov2 import EMOv2_5M
-from .mobileone import MobileOneS2
+from .mobileone import MobileOne, MobileOneS0, MobileOneS1, MobileOneS2
 from .mobilenetv4 import MobileNetV4ConvSmall, UniversalInvertedBottleneck
 from .repvit import RepViTM1_1
 
@@ -13,6 +13,9 @@ BACKBONE_REGISTRY = {
     "mobilenetv4_small": MobileNetV4ConvSmall,
     "mobilenetv4_conv_small": MobileNetV4ConvSmall,
     "repvit_m1_1": RepViTM1_1,
+    "mobileone": MobileOne,
+    "mobileone_s0": MobileOneS0,
+    "mobileone_s1": MobileOneS1,
     "mobileone_s2": MobileOneS2,
     "emov2_5m": EMOv2_5M,
     "emo2_5m": EMOv2_5M,
@@ -54,6 +57,9 @@ __all__ = [
     "MobileNetV4ConvSmall",
     "UniversalInvertedBottleneck",
     "RepViTM1_1",
+    "MobileOne",
+    "MobileOneS0",
+    "MobileOneS1",
     "MobileOneS2",
     "EMOv2_5M",
     "EfficientFormerV2S1",

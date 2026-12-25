@@ -2,6 +2,8 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
+from ..necks.hmfd import CoordinateAttention
+
 
 class FatigueIndexHead(nn.Module):
     """Sample face RoIs, predict eye/mouth maps, and regress one FI value."""
@@ -12,10 +14,12 @@ class FatigueIndexHead(nn.Module):
         hidden_channels=128,
         roi_size=14,
         use_region_attention=True,
+        use_coordinate_attention=False,
     ):
         super().__init__()
         self.roi_size = roi_size
         self.use_region_attention = bool(use_region_attention)
+        self.use_coordinate_attention = bool(use_coordinate_attention)
         groups = 8 if hidden_channels % 8 == 0 else 1
         self.feature_layers = nn.Sequential(
             nn.Conv2d(in_channels, hidden_channels, kernel_size=3, padding=1, bias=False),
@@ -24,6 +28,11 @@ class FatigueIndexHead(nn.Module):
             nn.Conv2d(hidden_channels, hidden_channels, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(groups, hidden_channels),
             nn.ReLU(inplace=True),
+        )
+        self.coord_attention = (
+            CoordinateAttention(hidden_channels, reduction=8)
+            if self.use_coordinate_attention
+            else None
         )
         self.region_attention = (
             nn.Conv2d(hidden_channels, 2, kernel_size=1)
@@ -87,6 +96,8 @@ class FatigueIndexHead(nn.Module):
             return roi_features.new_empty((0,)), roi_indices, empty_logits
 
         encoded = self.feature_layers(roi_features)
+        if self.coord_attention is not None:
+            encoded = self.coord_attention(encoded)
         region_logits = self.region_attention(encoded) if self.region_attention is not None else None
         if region_logits is None:
             descriptors = encoded.mean(dim=(-2, -1))

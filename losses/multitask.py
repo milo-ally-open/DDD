@@ -6,7 +6,11 @@ from .detection import DetectionLoss
 
 
 class MultiTaskLoss(nn.Module):
-    """Baseline detection objective plus masked continuous-FI regression."""
+    """Multi-task detection, masked FI regression, and optional region-attention objective.
+
+    Supports both fixed scalar weights (with stage-level overrides) and Kendall-style
+    homoscedastic uncertainty weighting via clamped ``log_vars``.
+    """
 
     requires_fi = True
 
@@ -23,6 +27,8 @@ class MultiTaskLoss(nn.Module):
         box_loss_beta=1.0,
         focal_alpha=0.25,
         focal_gamma=2.0,
+        weighting_mode="fixed",
+        uncertainty_clamp=4.0,
     ):
         super().__init__()
         self.fi_weight = fi_weight
@@ -30,8 +36,16 @@ class MultiTaskLoss(nn.Module):
         self.region_indices = (tuple(eye_landmark_indices), tuple(mouth_landmark_indices))
         self.heatmap_sigma = float(heatmap_sigma)
         self.min_valid_points = int(min_valid_points)
+        self.weighting_mode = str(weighting_mode).strip().casefold()
+        if self.weighting_mode not in ("fixed", "uncertainty"):
+            raise ValueError("MultiTaskLoss weighting_mode must be 'fixed' or 'uncertainty'.")
+        self.uncertainty_clamp = float(uncertainty_clamp)
         if self.heatmap_sigma <= 0 or self.min_valid_points < 1:
             raise ValueError("heatmap_sigma and min_valid_points must be positive.")
+        if self.weighting_mode == "uncertainty":
+            # Homoscedastic log-variance parameters (Kendall et al., CVPR 2018)
+            # for [detection, fatigue_index, eye_mouth].
+            self.log_vars = nn.Parameter(torch.zeros(3, dtype=torch.float32))
         self.detection_loss = DetectionLoss(
             classification_loss=classification_loss,
             box_loss=box_loss,
@@ -136,11 +150,26 @@ class MultiTaskLoss(nn.Module):
                             if valid.any() else region_logits[:, region_index].sum() * 0.0
                         )
                     eye_loss, mouth_loss = region_losses
-        total = (
-            weights["detection"] * losses["detection"]
-            + weights["fatigue_index"] * fi_loss
-            + weights["eye_mouth"] * (eye_loss + mouth_loss) * 0.5
-        )
+        region_mean = (eye_loss + mouth_loss) * 0.5
+        if self.weighting_mode == "uncertainty":
+            log_vars = self.log_vars.clamp(-self.uncertainty_clamp, self.uncertainty_clamp)
+            terms = []
+            if weights["detection"] > 0:
+                s_det = log_vars[0]
+                terms.append(torch.exp(-s_det) * losses["detection"] + 0.5 * s_det)
+            if weights["fatigue_index"] > 0:
+                s_fi = log_vars[1]
+                terms.append(0.5 * torch.exp(-s_fi) * fi_loss + 0.5 * s_fi)
+            if weights["eye_mouth"] > 0:
+                s_reg = log_vars[2]
+                terms.append(0.5 * torch.exp(-s_reg) * region_mean + 0.5 * s_reg)
+            total = sum(terms) if terms else losses["detection"] * 0.0
+        else:
+            total = (
+                weights["detection"] * losses["detection"]
+                + weights["fatigue_index"] * fi_loss
+                + weights["eye_mouth"] * region_mean
+            )
         return {
             "total": total,
             "detection": losses["detection"],

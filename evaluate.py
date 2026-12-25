@@ -70,7 +70,9 @@ def main():
     )
     loss_config = config["loss"].copy()
     loss_name = loss_config.pop("name")
-    criterion = build_loss(loss_name, **loss_config)
+    criterion = build_loss(loss_name, **loss_config).to(device)
+    if checkpoint.get("criterion") is not None:
+        criterion.load_state_dict(checkpoint["criterion"])
     class_names = load_class_names(dataset_root, model_config["num_classes"])
     output_dir = run_dir / f"evaluation_{evaluation['split']}"
     amp_enabled = optimization["amp"] and device.type == "cuda"

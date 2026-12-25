@@ -1,9 +1,10 @@
-"""MobileOne-S2 feature backbone, implemented locally with PyTorch.
+"""Configurable MobileOne feature backbones (S0/S1/S2 and depth-pruned variants).
 
 Block layout follows Apple's reference implementation:
 https://github.com/apple/ml-mobileone (Apache-2.0), and the MobileOne paper
-https://arxiv.org/abs/2206.04040. Each stage is kept in this file so its
-re-parameterizable branches and feature taps can be inspected together.
+https://arxiv.org/abs/2206.04040. Each stage supports train-time multi-branch
+over-parameterization that can be fused cleanly via ``reparameterize()`` for edge
+inference.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ import torch.nn.functional as F
 
 
 class SqueezeExcite(nn.Module):
+    """Compact channel-wise squeeze-and-excitation block used in deep MobileOne variants."""
+
     def __init__(self, channels: int, reduction: float = 0.0625) -> None:
         super().__init__()
         reduced = max(1, int(channels * reduction))
@@ -142,15 +145,47 @@ class MobileOneBlock(nn.Module):
         self.inference_mode = True
 
 
-class MobileOneS2(nn.Module):
-    """MobileOne-S2 returning C2-C5 at strides 4, 8, 16, and 32."""
+MOBILEONE_VARIANTS = {
+    "s0": {
+        "depths": (2, 8, 10, 1),
+        "widths": (0.75, 1.0, 1.25, 2.0),
+        "num_conv_branches": 4,
+        "use_se": False,
+        "pretrained_url": "https://docs-assets.developer.apple.com/ml-research/datasets/mobileone/mobileone_s0_unfused.pth.tar",
+        "cache_file": "mobileone_s0_unfused.pth.tar",
+    },
+    "s1": {
+        "depths": (2, 8, 10, 1),
+        "widths": (1.5, 1.5, 2.0, 2.5),
+        "num_conv_branches": 1,
+        "use_se": False,
+        "pretrained_url": "https://docs-assets.developer.apple.com/ml-research/datasets/mobileone/mobileone_s1_unfused.pth.tar",
+        "cache_file": "mobileone_s1_unfused.pth.tar",
+    },
+    "s2": {
+        "depths": (2, 8, 10, 1),
+        "widths": (1.5, 2.0, 2.5, 4.0),
+        "num_conv_branches": 1,
+        "use_se": False,
+        "pretrained_url": "https://docs-assets.developer.apple.com/ml-research/datasets/mobileone/mobileone_s2_unfused.pth.tar",
+        "cache_file": "mobileone_s2_unfused.pth.tar",
+    },
+}
+
+
+class MobileOne(nn.Module):
+    """Configurable MobileOne (S0/S1/S2 or depth-pruned variants) returning C2-C5."""
 
     expected_strides = (4, 8, 16, 32)
-    pretrained_url = "https://docs-assets.developer.apple.com/ml-research/datasets/mobileone/mobileone_s2_unfused.pth.tar"
+    pretrained_url = MOBILEONE_VARIANTS["s2"]["pretrained_url"]
 
     def __init__(
         self,
         *,
+        variant: str = "s2",
+        stage_depths: Sequence[int] | None = None,
+        widths: Sequence[float] | None = None,
+        num_conv_branches: int | None = None,
         pretrained: bool = False,
         checkpoint_path: str | None = None,
         norm_eval: bool = False,
@@ -166,6 +201,12 @@ class MobileOneS2(nn.Module):
         super().__init__()
         if pretrained and checkpoint_path:
             raise ValueError("Set either pretrained=True or checkpoint_path, not both.")
+        variant_key = str(variant).strip().casefold()
+        if variant_key not in MOBILEONE_VARIANTS:
+            raise ValueError(f"Unsupported MobileOne variant {variant!r}; choose from {sorted(MOBILEONE_VARIANTS)}.")
+        spec = MOBILEONE_VARIANTS[variant_key]
+        self.variant = variant_key
+        self.pretrained_url = spec["pretrained_url"]
         self.norm_eval = bool(norm_eval)
         if not 0.0 <= min_loaded_fraction <= 1.0:
             raise ValueError("min_loaded_fraction must be between 0 and 1.")
@@ -173,16 +214,29 @@ class MobileOneS2(nn.Module):
         self.normalize_input = bool(normalize_input or pretrained or checkpoint_path)
         self._set_input_normalization(input_mean, input_std)
 
-        # Official MobileOne-S2 stage depths and width multipliers.
-        depths = (2, 8, 10, 1)
-        widths = (1.5, 2.0, 2.5, 4.0)
-        self.in_planes = min(64, int(64 * widths[0]))
-        self.stage0 = MobileOneBlock(3, self.in_planes, 3, stride=2, padding=1, inference_mode=inference_mode)
-        self.stage1 = self._make_stage(int(64 * widths[0]), depths[0], inference_mode)
-        self.stage2 = self._make_stage(int(128 * widths[1]), depths[1], inference_mode)
-        self.stage3 = self._make_stage(int(256 * widths[2]), depths[2], inference_mode)
-        self.stage4 = self._make_stage(int(512 * widths[3]), depths[3], inference_mode)
-        self.out_channels = (int(64 * widths[0]), int(128 * widths[1]), int(256 * widths[2]), int(512 * widths[3]))
+        resolved_depths = tuple(int(d) for d in (stage_depths if stage_depths is not None else spec["depths"]))
+        resolved_widths = tuple(float(w) for w in (widths if widths is not None else spec["widths"]))
+        if len(resolved_depths) != 4 or any(d < 1 for d in resolved_depths):
+            raise ValueError("MobileOne stage_depths must contain 4 positive integers.")
+        if len(resolved_widths) != 4 or any(w <= 0 for w in resolved_widths):
+            raise ValueError("MobileOne widths must contain 4 positive floats.")
+        resolved_branches = int(num_conv_branches if num_conv_branches is not None else spec["num_conv_branches"])
+
+        self.in_planes = min(64, int(64 * resolved_widths[0]))
+        self.stage0 = MobileOneBlock(
+            3, self.in_planes, 3, stride=2, padding=1,
+            inference_mode=inference_mode, num_conv_branches=resolved_branches,
+        )
+        self.stage1 = self._make_stage(int(64 * resolved_widths[0]), resolved_depths[0], inference_mode, resolved_branches)
+        self.stage2 = self._make_stage(int(128 * resolved_widths[1]), resolved_depths[1], inference_mode, resolved_branches)
+        self.stage3 = self._make_stage(int(256 * resolved_widths[2]), resolved_depths[2], inference_mode, resolved_branches)
+        self.stage4 = self._make_stage(int(512 * resolved_widths[3]), resolved_depths[3], inference_mode, resolved_branches)
+        self.out_channels = (
+            int(64 * resolved_widths[0]),
+            int(128 * resolved_widths[1]),
+            int(256 * resolved_widths[2]),
+            int(512 * resolved_widths[3]),
+        )
         self.out_strides = self.expected_strides
         self.pretrained_loaded = False
 
@@ -191,7 +245,7 @@ class MobileOneS2(nn.Module):
                 self.pretrained_url,
                 cache_path=pretrained_cache_path,
                 retries=pretrained_download_retries,
-                file_name="mobileone_s2_unfused.pth.tar",
+                file_name=spec["cache_file"],
             )
             if state is not None:
                 self._load_state(state, strict_checkpoint)
@@ -199,8 +253,9 @@ class MobileOneS2(nn.Module):
         elif checkpoint_path:
             path = Path(checkpoint_path).expanduser()
             if not path.is_file():
-                raise FileNotFoundError(f"MobileOne-S2 checkpoint not found: {path}")
+                raise FileNotFoundError(f"MobileOne-{variant_key.upper()} checkpoint not found: {path}")
             self._load_state(torch.load(path, map_location="cpu", weights_only=True), strict_checkpoint)
+            self.pretrained_loaded = True
 
     def _set_input_normalization(self, mean: Sequence[float], std: Sequence[float]) -> None:
         if len(mean) != 3 or len(std) != 3 or any(float(v) <= 0 for v in std):
@@ -208,14 +263,16 @@ class MobileOneS2(nn.Module):
         self.register_buffer("input_mean", torch.tensor(mean, dtype=torch.float32).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("input_std", torch.tensor(std, dtype=torch.float32).view(1, 3, 1, 1), persistent=False)
 
-    def _make_stage(self, planes: int, num_blocks: int, inference_mode: bool) -> nn.Sequential:
+    def _make_stage(self, planes: int, num_blocks: int, inference_mode: bool, num_conv_branches: int = 1) -> nn.Sequential:
         blocks = []
         strides = [2] + [1] * (num_blocks - 1)
         for stride in strides:
             blocks.append(MobileOneBlock(self.in_planes, self.in_planes, 3, stride, 1,
-                                         groups=self.in_planes, inference_mode=inference_mode))
+                                         groups=self.in_planes, inference_mode=inference_mode,
+                                         num_conv_branches=num_conv_branches))
             blocks.append(MobileOneBlock(self.in_planes, planes, 1, 1, 0,
-                                         inference_mode=inference_mode))
+                                         inference_mode=inference_mode,
+                                         num_conv_branches=num_conv_branches))
             self.in_planes = planes
         return nn.Sequential(*blocks)
 
@@ -272,7 +329,7 @@ class MobileOneS2(nn.Module):
         return c2, c3, c4, c5
 
     @torch.no_grad()
-    def reparameterize(self) -> "MobileOneS2":
+    def reparameterize(self) -> "MobileOne":
         """Fold every training branch into its deploy-time convolution."""
         self.eval()
         for module in list(self.modules()):
@@ -280,10 +337,40 @@ class MobileOneS2(nn.Module):
                 module.reparameterize()
         return self
 
-    def train(self, mode: bool = True) -> "MobileOneS2":
+    def train(self, mode: bool = True) -> "MobileOne":
         super().train(mode)
         if mode and self.norm_eval:
             for layer in self.modules():
                 if isinstance(layer, nn.modules.batchnorm._BatchNorm):
                     layer.eval()
         return self
+
+
+class MobileOneS0(MobileOne):
+    """Official MobileOne-S0 preset returning C2-C5."""
+
+    pretrained_url = MOBILEONE_VARIANTS["s0"]["pretrained_url"]
+
+    def __init__(self, **kwargs) -> None:
+        kwargs.setdefault("variant", "s0")
+        super().__init__(**kwargs)
+
+
+class MobileOneS1(MobileOne):
+    """Official MobileOne-S1 preset returning C2-C5."""
+
+    pretrained_url = MOBILEONE_VARIANTS["s1"]["pretrained_url"]
+
+    def __init__(self, **kwargs) -> None:
+        kwargs.setdefault("variant", "s1")
+        super().__init__(**kwargs)
+
+
+class MobileOneS2(MobileOne):
+    """Backward-compatible MobileOne-S2 preset returning C2-C5."""
+
+    pretrained_url = MOBILEONE_VARIANTS["s2"]["pretrained_url"]
+
+    def __init__(self, **kwargs) -> None:
+        kwargs.setdefault("variant", "s2")
+        super().__init__(**kwargs)

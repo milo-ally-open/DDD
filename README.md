@@ -1,22 +1,23 @@
 # HiFUNet
 
-**HiFUNet** is a high-resolution, U-shaped face detector research prototype for driver-fatigue analysis. Its native PyTorch MobileNetV4-Conv-S encoder provides C2–C5 features at strides 4/8/16/32; its Hierarchical Multi-Scale Feature Fusion Decoder (HMFD) fuses those features into P2–P5 detection maps. The FI branch samples each detected face from P2 and predicts a continuous face-level fatigue index.
+**HiFUNet** is a high-resolution, U-shaped multi-task face detector and driver-fatigue regression network. Its modular encoder registry supports multiple lightweight backbones (`MobileNetV4-Conv-S`, `EMOv2-5M`, `EfficientFormerV2-S1`, `RepViT-M1.1`, and `MobileOne-S0/S1/S2`) returning C2–C5 features at strides 4/8/16/32; its Hierarchical Multi-Scale Feature Fusion Decoder (**HMFD**) fuses those features into P2–P5 detection maps with configurable skip attention, upsampling (`bilinear` or `DySample`), and optional bidirectional BiFPN fusion. The FI branch samples each detected face from P2 and predicts a continuous face-level fatigue index.
 
-The separate HRNet-W18 + HRFPN model remains available as a reference. The HiFUNet and HRNet runs use different encoders and necks, so compare them as complete model variants; within each model pair, detection-only and detection + FI configurations isolate the effect of FI supervision.
+The separate HRNet-W18 + HRFPN model remains available as a reference. See [EXPERIMENT_MATRIX.md](docs/EXPERIMENT_MATRIX.md) for the full comparative, ablation (`A0–A4`, `S1–S3`), and edge deployment benchmark suite, including the self-developed **`HiFUNet-Tiny`** and **`HiFUNet-Full`** profiles.
 
 > This is an active research implementation. Its detector decoder, NMS, and AP evaluator are intentionally compact research code; they provide consistent comparisons across this repository's experiments, but are not a drop-in reproduction of Ultralytics or COCO evaluation.
 
 ## Research setup
 
 ```text
-                         ┌─ shared anchor-free head (P2–P5) → face class + box
-image → MobileNetV4-Conv-S → HMFD ┤
-                                             └─ P2 + predicted face RoI → FI score
+                                 ┌─ shared anchor-free head (P2–P5) → face class + box
+image → Backbone (C2–C5) → HMFD ─┤
+                                 └─ P2 + predicted face RoI → eye/mouth maps → FI score
 ```
 
 | Model | Encoder | Decoder / neck | Outputs |
 | --- | --- | --- | --- |
-| HiFUNet | Native MobileNetV4-Conv-S | HMFD: attention-enabled C5→C2 multi-scale skip fusion with depthwise-separable refinement | Shared anchor-free P2–P5 detections and per-face FI |
+| HiFUNet (Baseline / Backbones) | `mobilenetv4`, `emov2_5m`, `efficientformerv2_s1`, `repvit_m1_1`, `mobileone_s1/s2` | HMFD: identity-initialized P2/P3 skip gates + C5→C2 DSConv fusion | Shared anchor-free P2–P5 detections and per-face FI |
+| HiFUNet-Tiny / HiFUNet-Full (Ours) | Configurable `MobileOne` (`[2,8,6,1]` / `[2,8,10,1]`) | HMFD + `DySample` + `CA` / `SimAM` + weighted `BiFPN` | Parameter-efficient (`4.56M`/`4.51M` deploy) & full-capacity (`6.25M`/`6.18M` deploy) detection + FI |
 | HRNet reference | HRNet-W18 | HRFPN | Reference P2–P6 detections and optional per-face FI |
 
 The FI head samples face RoIs from the stride-4 fused feature. Its regression loss is masked by `fi_valid`; detection-only configurations do not instantiate the FI head. The staged FI profile also predicts eye and mouth region maps from each face RoI, uses those maps to pool local descriptors for FI, and supervises the maps from valid MediaPipe landmarks.
@@ -190,18 +191,26 @@ Use validation results for experiment selection. Run the test split after choosi
 | `runtime.seed` | Python, NumPy, PyTorch, and loader seed | Integer |
 | `runtime.deterministic` | cuDNN deterministic mode | `true` or `false` |
 | `model.name` | Registered model | `hifunet`, `hrnet` |
+| `model.backbone` | HiFUNet encoder registry key | `mobilenetv4`, `mobileone`, `mobileone_s0/s1/s2`, `efficientformerv2_s1`, `emov2_5m`, `repvit_m1_1` |
 | `model.num_classes` | Detection classes | Must match `data.yaml` |
-| `model.backbone_width_mult` | MobileNetV4-Conv-S encoder width multiplier | HiFUNet only; e.g. `1.0`, `0.75`, `0.5` |
+| `model.backbone_width_mult` | MobileNetV4-Conv-S encoder width multiplier | HiFUNet + MobileNetV4 only; e.g. `1.0`, `0.75`, `0.5` |
+| `model.stage_depths`, `model.widths` | MobileOne stage block counts and channel multipliers | Used for pruned variants such as `HiFUNet-Tiny` (`[2, 8, 6, 1]`) while keeping exact prefix pretrained weights |
 | `model.fusion_channels` | HiFUNet decoder, detection head, and FI feature width | HiFUNet only; profile default is `64` |
+| `model.head_channels` | Optional detection/FI head feature width override | Defaults to `fusion_channels` |
 | `model.neck_channels` | HRFPN feature width | HRNet only |
 | `model.num_levels` | HRFPN output levels | HRNet only |
 | `model.roi_size` | FI RoI sampling resolution | Used when `with_fi: true` |
-| `model.norm_eval` | Keep backbone BatchNorm layers in eval mode | `true` or `false`; HiFUNet profiles use `false` when training from scratch |
+| `model.norm_eval` | Keep backbone BatchNorm layers in eval mode | `true` or `false`; HiFUNet profiles use `false` when fine-tuning |
 | `model.with_fi` | Instantiate the FI head | `false` for detection; `true` for detection + FI |
 | `model.skip_attention` | Enable identity-initialized semantic skip gates | HiFUNet default: `true`; `false` only for ablation |
 | `model.skip_attention_levels` | Encoder skip levels to gate | Default `[P2, P3]`; gates require `skip_attention: true` |
-| `model.coordinate_attention_levels` | Add Coordinate Attention after selected decoder outputs | Usually empty or `[P2]`; HiFUNet only |
+| `model.coordinate_attention_levels` | Add Coordinate Attention after selected decoder outputs | Empty or e.g. `[P2, P3]`; HiFUNet only |
+| `model.eca_levels`, `model.simam_levels` | Optional ECA / parameter-free SimAM refinement on decoder levels | Empty or e.g. `[P2]`; HiFUNet only |
+| `model.upsample_type`, `model.upsample_levels` | HMFD upsampling operator and active transitions | `bilinear` or `dysample`; `upsample_levels` defaults to `[P2, P3, P4]` |
+| `model.dysample_groups`, `model.dysample_style`, `model.dysample_dyscope` | DySample point-sampling options | `groups=4`, `style=lp\|pl`, `dyscope=true\|false` |
+| `model.fusion_mode`, `model.bidirectional_fusion` | HMFD cross-scale fusion strategy | `concat` or `weighted` (`FastNormalizedFusion`); `bidirectional_fusion` adds P2→P5 path |
 | `model.use_region_attention` | Predict eye/mouth RoI maps and use them in FI pooling | HiFUNet FI default: `true`; requires `data.landmarks.enabled` for supervised maps |
+| `model.fi_coordinate_attention` | Apply Coordinate Attention inside the 14×14 FI RoI encoder | `true` or `false`; HiFUNet FI only |
 | `data.landmarks.enabled` | Load 478-point MediaPipe annotations | `true` only for region-supervised runs |
 | `data.landmarks.format` | Landmark coordinate format | `mediapipe_478_xy_norm` |
 | `data.root` | YOLO plus auxiliary-label dataset root | Absolute path or project-relative path |
@@ -226,6 +235,7 @@ Use validation results for experiment selection. Run the test split after choosi
 | `data.augmentation.color_jitter.brightness`, `contrast`, `saturation` | Maximum relative color-factor change | Non-negative scalar; `0.1` means approximately ±10% |
 | `data.augmentation.color_jitter.hue` | Maximum hue shift | `[0, 0.5]` as a fraction of HSV hue range |
 | `loss.name` | Training objective | `detection`, `multitask` |
+| `loss.weighting_mode`, `loss.uncertainty_clamp` | Task balancing mode for multi-task loss | `fixed` or `uncertainty` (learned log-variance clamped to `[-c, c]`) |
 | `loss.classification_loss` | Classification term | `focal`, `bce` |
 | `loss.focal_alpha`, `loss.focal_gamma` | Focal-loss parameters | Used by `focal` |
 | `loss.box_loss` | Box regression term | `smooth_l1`, `iou`, `giou`, `diou`, `ciou`, `eiou` |
@@ -296,11 +306,11 @@ The multi-task loss adds masked Smooth L1 regression on FI-valid face instances.
 ```bash
 python test.py --model hifunet --height 256 --width 256
 python test.py --model hifunet --height 256 --width 256 --with-fi-roi
-python test.py --model hrnet --height 256 --width 256
-python test.py --model hrnet --height 256 --width 256 --with-fi-roi
+python test.py --config configs/hifunet_tiny_staged.yaml
+python test.py --config configs/hifunet_full_staged.yaml
 ```
 
-This utility prints backbone, neck, detection, and optional FI tensor shapes. It does not read the dataset or train a model.
+This utility prints backbone, neck, attention, optional FI tensor shapes, and train/deploy parameter counts without reading the dataset.
 
 ## Attribution
 
