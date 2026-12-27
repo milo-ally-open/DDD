@@ -21,13 +21,17 @@ flowchart LR
 | 组别 | 配置文件 (`configs/`) | Params (训练/部署) | mAP50-95 | FI_MAE | 状态 |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | MobileNetV4 | `hifunet_detection_fi_mobilenetv4_staged.yaml` | 1.319M / 1.319M | 0.7919 | 0.0788 | ✅ |
-| EMOv2-5M | `hifunet_detection_fi_emov2_5m_staged.yaml` | 5.035M / 5.035M | 0.7643 | 0.0689 | ✅ |
-| EfficientFormerV2-S1 | `hifunet_detection_fi_efficientformerv2_s1_staged.yaml` | 5.947M / 5.947M | 0.8373 (91 ep) | 0.0681 | ✅ |
-| RepViT-M1.1 | `hifunet_detection_fi_repvit_m1_1_staged.yaml` | 7.998M / 7.998M | 0.8619 | 0.0619 | ✅ |
-| MobileOne-S2 *(基线)* | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | 0.8657 | 0.0607 | ✅ |
+| MobileNetV3-Large *(经典 CNN 对照)* | `hifunet_detection_fi_mobilenetv3_large_staged.yaml` | 3.207M / 3.207M | — | — | ⬜ |
+| PVTv2-B0 *(纯 ViT 金字塔对照)* | `hifunet_detection_fi_pvtv2_b0_staged.yaml` | 3.604M / 3.604M | — | — | ⬜ |
+| ShuffleNetV2-x2.0 *(经典 CNN 对照)* | `hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml` | 3.615M / 3.615M | — | — | ⬜ |
 | MobileOne-S1 *(断层补充)* | `hifunet_detection_fi_mobileone_s1_staged.yaml` | 3.839M / 3.779M | — | — | ⬜ |
 | **HiFUNet-Tiny (Ours)** | **`hifunet_tiny_staged.yaml`** | **4.564M / 4.511M** | — | — | 🔄 |
-| **HiFUNet-Full (Ours)** | **`hifunet_full_staged.yaml`** | **6.254M / 6.177M** | — | — | ⬜ |
+| EMOv2-5M | `hifunet_detection_fi_emov2_5m_staged.yaml` | 5.035M / 5.035M | 0.7643 | 0.0689 | ✅ |
+| MNASNet-1.3 *(NAS CNN 对照)* | `hifunet_detection_fi_mnasnet1_3_staged.yaml` | 5.259M / 5.259M | — | — | ⬜ |
+| EfficientFormerV2-S1 | `hifunet_detection_fi_efficientformerv2_s1_staged.yaml` | 5.947M / 5.947M | 0.8373 (91 ep) | 0.0681 | ✅ |
+| MobileOne-S2 *(基线)* | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | 0.8657 | 0.0607 | ✅ |
+| **HiFUNet-Full (Ours)** | **`hifunet_full_staged.yaml`** | **6.254M / 6.177M** | **0.8325** | **0.0629** | ✅ |
+| RepViT-M1.1 | `hifunet_detection_fi_repvit_m1_1_staged.yaml` | 7.998M / 7.998M | 0.8619 | 0.0619 | ✅ |
 | YOLO26n *(可选检测基线)* | — | — | — | — | ⬜ |
 
 ---
@@ -118,8 +122,11 @@ python test.py --config configs/hifunet_full_staged.yaml
 
 # 按序运行（对比 → 消融）
 python train.py --config configs/hifunet_tiny_staged.yaml
-python train.py --config configs/hifunet_full_staged.yaml
 python train.py --config configs/hifunet_detection_fi_mobileone_s1_staged.yaml
+python train.py --config configs/hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml
+python train.py --config configs/hifunet_detection_fi_mobilenetv3_large_staged.yaml
+python train.py --config configs/hifunet_detection_fi_mnasnet1_3_staged.yaml
+python train.py --config configs/hifunet_detection_fi_pvtv2_b0_staged.yaml
 python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml
 python train.py --config configs/ablation_a2_mobileone_s2_dysample.yaml
 python train.py --config configs/ablation_a3_mobileone_s2_dysample_ca.yaml

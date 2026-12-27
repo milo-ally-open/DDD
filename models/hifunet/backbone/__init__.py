@@ -6,7 +6,9 @@ from .efficientformerv2 import EfficientFormerV2S1
 from .emov2 import EMOv2_5M
 from .mobileone import MobileOne, MobileOneS0, MobileOneS1, MobileOneS2
 from .mobilenetv4 import MobileNetV4ConvSmall, UniversalInvertedBottleneck
+from .pvtv2 import PVTv2B0
 from .repvit import RepViTM1_1
+from .torchvision_backbones import MNASNet1_3, MobileNetV3Large, ShuffleNetV2X2_0
 
 
 BACKBONE_REGISTRY = {
@@ -20,6 +22,10 @@ BACKBONE_REGISTRY = {
     "emov2_5m": EMOv2_5M,
     "emo2_5m": EMOv2_5M,
     "efficientformerv2_s1": EfficientFormerV2S1,
+    "shufflenet_v2_x2_0": ShuffleNetV2X2_0,
+    "mobilenet_v3_large": MobileNetV3Large,
+    "mnasnet1_3": MNASNet1_3,
+    "pvtv2_b0": PVTv2B0,
 }
 
 
@@ -63,5 +69,9 @@ __all__ = [
     "MobileOneS2",
     "EMOv2_5M",
     "EfficientFormerV2S1",
+    "ShuffleNetV2X2_0",
+    "MobileNetV3Large",
+    "MNASNet1_3",
+    "PVTv2B0",
     "build_backbone",
 ]
