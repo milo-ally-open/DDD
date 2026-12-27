@@ -114,7 +114,8 @@ python train.py --config configs/hifunet_detection_fi_yolo26n_staged.yaml       
 python train.py --config configs/ablation_a2_mobileone_s2_dysample.yaml              # ⬜ 单变量验证 DySample+ (fixed 权重)
 python train.py --config configs/ablation_a3_mobileone_s2_dysample_ca.yaml           # ⬜ + CA (P2, P3) + SimAM (P2)
 python train.py --config configs/ablation_a4_mobileone_s2_bifpn_uncertainty.yaml     # ⬜ + 双向 BiFPN + FI_CA + Uncertainty
-python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml                # ⬜ skip_attention: false 无门控下界
+python train.py --config configs/ablation_u0_mobileone_s2_noskip.yaml           # ⬜ use_skip_connections: false 证明 U-Net 跳接本身有效
+python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml           # ⬜ skip_attention: false 证明语义门控有效
 python train.py --config configs/ablation_s1_mobileone_s2_single_stage.yaml          # ⬜ 100 ep 单阶段对照 4-Stage
 python train.py --config configs/ablation_s2_mobileone_s2_no_region_att.yaml         # ⬜ 关闭眼/口热图监督
 python train.py --config configs/ablation_s3_mobileone_s2_det_only.yaml              # ⬜ 纯检测任务对照

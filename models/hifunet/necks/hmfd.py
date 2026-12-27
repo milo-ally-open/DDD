@@ -235,11 +235,13 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
         dysample_dyscope: bool = True,
         fusion_mode: str = "concat",
         bidirectional_fusion: bool = False,
+        use_skip_connections: bool = True,
     ) -> None:
         super().__init__()
         self.in_channels = tuple(in_channels)
         self.fusion_channels = fusion_channels
-        self.skip_attention_levels = frozenset(skip_attention_levels)
+        self.use_skip_connections = bool(use_skip_connections)
+        self.skip_attention_levels = frozenset(skip_attention_levels) if self.use_skip_connections else frozenset()
         self.coordinate_attention_levels = frozenset(coordinate_attention_levels)
         self.eca_levels = frozenset(eca_levels)
         self.simam_levels = frozenset(simam_levels)
@@ -261,13 +263,23 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
                 nn.BatchNorm2d(fusion_channels),
                 nn.ReLU(inplace=True),
             )
-            for channels in self.in_channels
+            if (self.use_skip_connections or index == len(self.in_channels) - 1)
+            else nn.Identity()
+            for index, channels in enumerate(self.in_channels)
         )
         self.deep_refine = nn.Sequential(
             DepthwiseSeparableConvBNReLU(fusion_channels, fusion_channels),
             DepthwiseSeparableConvBNReLU(fusion_channels, fusion_channels),
         )
-        if self.fusion_mode == "weighted":
+        if not self.use_skip_connections:
+            self.skip_fusion = nn.ModuleList(
+                nn.Sequential(
+                    DepthwiseSeparableConvBNReLU(fusion_channels, fusion_channels),
+                    DepthwiseSeparableConvBNReLU(fusion_channels, fusion_channels),
+                )
+                for _ in range(len(self.in_channels) - 1)
+            )
+        elif self.fusion_mode == "weighted":
             self.skip_fusion = nn.ModuleList(
                 FastNormalizedFusion(fusion_channels, num_inputs=2)
                 for _ in range(len(self.in_channels) - 1)
@@ -360,13 +372,12 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
             raise ValueError(
                 f"Expected {len(self.in_channels)} backbone maps, received {len(inputs)}."
             )
-        lateral = [layer(feature) for layer, feature in zip(self.lateral, inputs)]
-        outputs: list[Tensor | None] = [None] * len(lateral)
-        current = self.deep_refine(lateral[-1])
+        outputs: list[Tensor | None] = [None] * len(inputs)
+        current = self.deep_refine(self.lateral[-1](inputs[-1]))
         outputs[-1] = current
-        for index in range(len(lateral) - 2, -1, -1):
+        for index in range(len(inputs) - 2, -1, -1):
             level = f"P{index + 2}"
-            target_size = lateral[index].shape[-2:]
+            target_size = inputs[index].shape[-2:]
             if level in self.upsamplers:
                 upsampled = self.upsamplers[level](current, target_size=target_size)
             else:
@@ -376,13 +387,16 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
                     mode="bilinear",
                     align_corners=False,
                 )
-            skip_feat = lateral[index]
-            if level in self.skip_gates:
-                skip_feat = self.skip_gates[level](skip_feat, upsampled)
-            if self.fusion_mode == "weighted":
-                current = self.skip_fusion[index](skip_feat, upsampled)
+            if not self.use_skip_connections:
+                current = self.skip_fusion[index](upsampled)
             else:
-                current = self.skip_fusion[index](torch.cat((skip_feat, upsampled), dim=1))
+                skip_feat = self.lateral[index](inputs[index])
+                if level in self.skip_gates:
+                    skip_feat = self.skip_gates[level](skip_feat, upsampled)
+                if self.fusion_mode == "weighted":
+                    current = self.skip_fusion[index](skip_feat, upsampled)
+                else:
+                    current = self.skip_fusion[index](torch.cat((skip_feat, upsampled), dim=1))
             if not self.bidirectional_fusion:
                 current = self._apply_post_attention(level, current)
             outputs[index] = current

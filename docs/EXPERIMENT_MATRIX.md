@@ -43,7 +43,8 @@ flowchart LR
 ### 2A. 结构模块消融
 | 编号 | 配置文件 (`configs/`) | Params (训练/部署) | 单变量改动 | 预期对比 | 状态 |
 | :--- | :--- | :---: | :--- | :--- | :---: |
-| **A0** | `ablation_a0_mobileone_s2_nogate.yaml` | 6.188M / 6.112M | `skip_attention: false` | 无门控下界 | ⬜ |
+| **U0** | `ablation_u0_mobileone_s2_noskip.yaml` | 6.110M / 6.033M | `use_skip_connections: false` | 无 U-Net 跳接下界 (`A0 > U0`) | ⬜ |
+| **A0** | `ablation_a0_mobileone_s2_nogate.yaml` | 6.188M / 6.112M | `skip_attention: false` | 普通 U-Net 无门控 (`A1 > A0`) | ⬜ |
 | **A1** | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | `+ SkipAttentionGate (P2, P3)` | `A1 > A0` | ✅ |
 | **A2** | `ablation_a2_mobileone_s2_dysample.yaml` | 6.205M / 6.128M | `+ DySample+ (P2–P4)` | `A2 ≥ A1` | ⬜ |
 | **A3** | `ablation_a3_mobileone_s2_dysample_ca.yaml` | 6.208M / 6.131M | `+ CA (P2, P3) + SimAM (P2)` | `A3 ≥ A2` | ⬜ |
@@ -141,7 +142,8 @@ python train.py --config configs/hifunet_detection_fi_yolo26n_staged.yaml       
 python train.py --config configs/ablation_a2_mobileone_s2_dysample.yaml              # ⬜ 单变量验证 DySample+ (fixed 权重)
 python train.py --config configs/ablation_a3_mobileone_s2_dysample_ca.yaml           # ⬜ + CA (P2, P3) + SimAM (P2)
 python train.py --config configs/ablation_a4_mobileone_s2_bifpn_uncertainty.yaml     # ⬜ + 双向 BiFPN + FI_CA + Uncertainty
-python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml                # ⬜ skip_attention: false 无门控下界
+python train.py --config configs/ablation_u0_mobileone_s2_noskip.yaml           # ⬜ use_skip_connections: false 证明 U-Net 跳接本身有效
+python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml           # ⬜ skip_attention: false 证明语义门控有效
 python train.py --config configs/ablation_s1_mobileone_s2_single_stage.yaml          # ⬜ 100 ep 单阶段对照 4-Stage
 python train.py --config configs/ablation_s2_mobileone_s2_no_region_att.yaml         # ⬜ 关闭眼/口热图监督
 python train.py --config configs/ablation_s3_mobileone_s2_det_only.yaml              # ⬜ 纯检测任务对照

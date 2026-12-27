@@ -30,6 +30,7 @@ class HiFUNet(nn.Module):
         dysample_dyscope: bool = True,
         fusion_mode: str = "concat",
         bidirectional_fusion: bool = False,
+        use_skip_connections: bool = True,
         use_region_attention: bool = True,
         fi_coordinate_attention: bool = False,
         head_channels: int | None = None,
@@ -63,6 +64,7 @@ class HiFUNet(nn.Module):
             dysample_dyscope=dysample_dyscope,
             fusion_mode=fusion_mode,
             bidirectional_fusion=bidirectional_fusion,
+            use_skip_connections=use_skip_connections,
         )
         resolved_head_channels = int(head_channels) if head_channels is not None else fusion_channels
         self.roi_size = roi_size
