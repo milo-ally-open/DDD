@@ -4,6 +4,35 @@
 
 ---
 
+## 0. 研发最高优先级与科学立场（CRITICAL — 所有 Agent 必须无条件对齐）
+
+> [!IMPORTANT]
+> **我们的根本研发目标是通过严谨实验迭代，让自研模型 `HiFUNet-Full` 与 `HiFUNet-Tiny` 在精度与帕累托前沿上真正胜出——既对基线保持绝对公平，也对一切优势保持硬核实证要求！**
+
+**严格按以下 4 级研发优先级推进，禁止跳过或本末倒置：**
+
+1. **矩阵一收口（建立可信强基线与精度边界）**
+   - 完成 `HiFUNet-Tiny`、`MobileOne-S1` 和四组经典骨干（`MobileNetV3-Large`、`PVTv2-B0`、`ShuffleNetV2-x2.0`、`MNASNet-1.3`）。
+   - **必须维持完全统一的训练协议**（`640×640`、4-Stage、同划分、同评估），建立可信的强基线与精度边界。
+2. **矩阵二定位收益来源（单变量拆解，严禁混杂归因）**
+   - **以 `MobileOne-S2`（`0.8657 / 0.0607`）为起点，依次分析 `A0`、`A2`、`A3`、`A4`**。
+   - 重点验证 `DySample`、`CA`、`SimAM`、`BiFPN` 和 `uncertainty` 的**实际净贡献**。
+   - **必要时必须增加 `fixed` 与 `uncertainty` 的独立对照**，严禁把多个变量混在一起做“黑盒打包”。
+3. **迭代自研模型（以超越基线冠军为硬指标）**
+   - **果断保留实测正收益模块，坚决淘汰无收益或负收益模块！**
+   - **`HiFUNet-Full` 的硬研发目标：突破 `mAP50-95 > 0.8657`、`FI_MAE < 0.0607`！**
+   - **`HiFUNet-Tiny` 的硬研发目标：优先争取精度与计算/参数成本的综合帕累托优势！**
+4. **矩阵三、四验证端侧优势（用真机实测说话）**
+   - 依次完成重参数化（`reparameterize()`）、量化（`PTQ/QAT`）、静态 `ONNX` 导出与端侧引擎编译。
+   - **在同一验证集测精度，再测真实延迟**——用实测结果确定参数量与延迟的帕累托前沿，**绝不用参数量臆测端侧速度**。
+
+**科学态度准则（MUST FOLLOW）**：
+- **主动寻找能提升自研模型的结构与训练方案**，不要被动接受当前版本落后基线的结果。
+- **对基线保持公平，对优势保持证据要求**——不篡改基线、不编造结论。
+- **浅层通道带宽、特征分辨率与损失权重配比，一律视为“待验证的机制假设”**，必须通过消融与实测数据来证实或证伪！
+
+---
+
 ## 1. 核心心智模型（Mental Model）
 
 ```mermaid
@@ -66,9 +95,9 @@ python train.py --config configs/hifunet_detection_fi_repvit_m1_1_staged.yaml   
 python train.py --config configs/hifunet_detection_fi_mobileone_s2_staged.yaml         # ✅ mAP50-95=0.8657 | FI_MAE=0.0607 (6.192M / 6.116M)
 python train.py --config configs/hifunet_full_staged.yaml                            # ✅ mAP50-95=0.8325 | FI_MAE=0.0629 (6.254M / 6.177M)
 
-# 🔄 当前运行中 & 自动排队（2 组）
-python train.py --config configs/hifunet_tiny_staged.yaml                            # 🔄 当前前台续训中（已过 ep 41 fi_region_warmup，正跑 ep 42-100）
-python train.py --config configs/hifunet_detection_fi_mobileone_s1_staged.yaml         # ⏳ 前台队列下一项（Tiny 结束后自动启动, 3.839M / 3.779M）
+# 🔄 当前运行中 / 待运行（已核对 WSL 进程）
+python train.py --config configs/hifunet_tiny_staged.yaml                            # 🔄 results.csv 已记录 ep 42，阶段性结果
+python train.py --config configs/hifunet_detection_fi_mobileone_s1_staged.yaml         # ⏳ 待 Tiny 收口后运行；3.839M / 3.779M
 
 # ⬜ 待运行（矩阵一新增 4 组经典对照骨干，均已通过 test.py 与 CUDA 冒烟）
 python train.py --config configs/hifunet_detection_fi_mobilenetv3_large_staged.yaml    # ⬜ 3.207M | mobilenet_v3_large (经典轻量 CNN)
