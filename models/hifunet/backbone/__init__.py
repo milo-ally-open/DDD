@@ -4,11 +4,13 @@ from collections.abc import Mapping
 
 from .efficientformerv2 import EfficientFormerV2S1
 from .emov2 import EMOv2_5M
+from .mnasnet import MNASNet1_3
+from .mobilenetv3 import MobileNetV3Large
 from .mobileone import MobileOne, MobileOneS0, MobileOneS1, MobileOneS2
 from .mobilenetv4 import MobileNetV4ConvSmall, UniversalInvertedBottleneck
 from .pvtv2 import PVTv2B0
 from .repvit import RepViTM1_1
-from .torchvision_backbones import MNASNet1_3, MobileNetV3Large, ShuffleNetV2X2_0
+from .shufflenetv2 import ShuffleNetV2X2_0
 
 
 BACKBONE_REGISTRY = {
