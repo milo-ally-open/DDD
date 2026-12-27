@@ -74,7 +74,7 @@ flowchart TB
 | **实验执行矩阵** | [docs/EXPERIMENT_MATRIX.md](docs/EXPERIMENT_MATRIX.md) | 矩阵 1（主对比）、矩阵 2（消融 `A0–A4`, `S1–S3`）、矩阵 3（压缩/ONNX/编译）、矩阵 4（端侧/多种子） |
 | **项目说明与模板** | [README.md](README.md) · [configs/.config.example](configs/.config.example) | 架构概览、产物清单与全量 YAML 参数字典 |
 | **运行入口** | [train.py](train.py) · [evaluate.py](evaluate.py) · [test.py](test.py) | 4-Stage 课程训练与 `last.pt` 断点续训、独立评测、结构与部署参数自检 |
-| **独立骨干模块** | [models/hifunet/backbone/](models/hifunet/backbone/__init__.py) | `mobilenetv4.py`, `mobileone.py`, `repvit.py`, `emov2.py`, `efficientformerv2.py`, `shufflenetv2.py`, `mobilenetv3.py`, `mnasnet.py`, `pvtv2.py` |
+| **独立骨干模块** | [models/hifunet/backbone/](models/hifunet/backbone/__init__.py) | `mobilenetv4.py`, `mobileone.py`, `repvit.py`, `emov2.py`, `efficientformerv2.py`, `shufflenetv2.py`, `mobilenetv3.py`, `mnasnet.py`, `pvtv2.py`, `yolo26n.py` |
 | **解码器 / 双头 / 损失** | [models/hifunet/necks/hmfd.py](models/hifunet/necks/hmfd.py) · [models/hifunet/heads/](models/hifunet/heads/) · [losses/multitask.py](losses/multitask.py) | `HMFD`（含 `DySample` / `CA` / `ECA` / `SimAM` / `BiFPN`）、检测头、RoI `FI` 头与 `fixed` / `uncertainty` 损失 |
 | **训练/评测/绘图引擎** | [engine/trainer.py](engine/trainer.py) · [engine/evaluator.py](engine/evaluator.py) · [engine/plots.py](engine/plots.py) | 分阶段优化、COCO 风格 `mAP50-95`、阶段着色 `results.png` |
 
@@ -106,6 +106,7 @@ python train.py --config configs/hifunet_detection_fi_mobilenetv3_large_staged.y
 python train.py --config configs/hifunet_detection_fi_pvtv2_b0_staged.yaml             # ⬜ 3.604M | pvtv2_b0 (纯 ViT 金字塔)
 python train.py --config configs/hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml    # ⬜ 3.615M | shufflenet_v2_x2_0 (Channel Split CNN)
 python train.py --config configs/hifunet_detection_fi_mnasnet1_3_staged.yaml           # ⬜ 5.259M | mnasnet1_3 (平台感知 NAS CNN)
+python train.py --config configs/hifunet_detection_fi_yolo26n_staged.yaml              # ⬜ 1.564M | yolo26n (YOLO26n 骨干对照)
 ```
 
 ### 3.2 矩阵二：内部消融实验命令（待矩阵一收口后执行）

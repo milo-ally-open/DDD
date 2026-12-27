@@ -21,18 +21,18 @@ flowchart LR
 | 组别 | 配置文件 (`configs/`) | Params (训练/部署) | mAP50-95 | FI_MAE | 状态 |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | MobileNetV4 | `hifunet_detection_fi_mobilenetv4_staged.yaml` | 1.319M / 1.319M | 0.7919 | 0.0788 | ✅ |
+| YOLO26n *(超轻量检测骨干对照)* | `hifunet_detection_fi_yolo26n_staged.yaml` | 1.564M / 1.564M | — | — | ⬜ |
 | MobileNetV3-Large *(经典 CNN 对照)* | `hifunet_detection_fi_mobilenetv3_large_staged.yaml` | 3.207M / 3.207M | — | — | ⬜ |
 | PVTv2-B0 *(纯 ViT 金字塔对照)* | `hifunet_detection_fi_pvtv2_b0_staged.yaml` | 3.604M / 3.604M | — | — | ⬜ |
 | ShuffleNetV2-x2.0 *(经典 CNN 对照)* | `hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml` | 3.615M / 3.615M | — | — | ⬜ |
 | MobileOne-S1 *(断层补充)* | `hifunet_detection_fi_mobileone_s1_staged.yaml` | 3.839M / 3.779M | — | — | ⬜ |
-| **HiFUNet-Tiny (Ours)** | **`hifunet_tiny_staged.yaml`** | **4.564M / 4.511M** | — | — | ⏸ 截至 ep 41，待续训 |
+| **HiFUNet-Tiny (Ours)** | **`hifunet_tiny_staged.yaml`** | **4.564M / 4.511M** | — | — | 🔄 WSL 训练中，已记录 ep 43 |
 | EMOv2-5M | `hifunet_detection_fi_emov2_5m_staged.yaml` | 5.035M / 5.035M | 0.7643 | 0.0689 | ✅ |
 | MNASNet-1.3 *(NAS CNN 对照)* | `hifunet_detection_fi_mnasnet1_3_staged.yaml` | 5.259M / 5.259M | — | — | ⬜ |
 | EfficientFormerV2-S1 | `hifunet_detection_fi_efficientformerv2_s1_staged.yaml` | 5.947M / 5.947M | 0.8373 (91 ep) | 0.0681 | ✅ |
 | MobileOne-S2 *(基线)* | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | 0.8657 | 0.0607 | ✅ |
 | **HiFUNet-Full (Ours)** | **`hifunet_full_staged.yaml`** | **6.254M / 6.177M** | **0.8325** | **0.0629** | ✅ |
 | RepViT-M1.1 | `hifunet_detection_fi_repvit_m1_1_staged.yaml` | 7.998M / 7.998M | 0.8619 | 0.0619 | ✅ |
-| YOLO26n *(可选检测基线)* | — | — | — | — | ⬜ |
 
 ---
 
@@ -48,7 +48,7 @@ flowchart LR
 | **A2** | `ablation_a2_mobileone_s2_dysample.yaml` | 6.205M / 6.128M | `+ DySample+ (P2–P4)` | `A2 ≥ A1` | ⬜ |
 | **A3** | `ablation_a3_mobileone_s2_dysample_ca.yaml` | 6.208M / 6.131M | `+ CA (P2, P3) + SimAM (P2)` | `A3 ≥ A2` | ⬜ |
 | **A4 (`Full`)** | `hifunet_full_staged.yaml` *(同 `ablation_a4`)* | 6.254M / 6.177M | `+ BiFPN + FI_CA + Uncertainty` | `A4 ≥ A3` | ✅ Full 已完成 |
-| **`Tiny`** | `hifunet_tiny_staged.yaml` | 4.564M / 4.511M | `Full + stage_depths: [2, 8, 6, 1]` | 轻量化最佳性价比 | ⏸ 截至 ep 41，待续训 |
+| **`Tiny`** | `hifunet_tiny_staged.yaml` | 4.564M / 4.511M | `Full + stage_depths: [2, 8, 6, 1]` | 轻量化最佳性价比 | 🔄 WSL 训练中，已记录 ep 43 |
 
 ### 2B. 训练策略与监督消融
 | 编号 | 配置文件 (`configs/`) | Params | 单变量改动 | 预期对比 | 状态 |
@@ -135,6 +135,7 @@ python train.py --config configs/hifunet_detection_fi_mobilenetv3_large_staged.y
 python train.py --config configs/hifunet_detection_fi_pvtv2_b0_staged.yaml             # ⬜ 3.604M (纯 ViT 金字塔)
 python train.py --config configs/hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml    # ⬜ 3.615M (Channel Split CNN)
 python train.py --config configs/hifunet_detection_fi_mnasnet1_3_staged.yaml           # ⬜ 5.259M (平台感知 NAS CNN)
+python train.py --config configs/hifunet_detection_fi_yolo26n_staged.yaml              # ⬜ 1.564M (YOLO26n 骨干对照)
 
 # 2. 矩阵二：内部消融实验（2A 结构消融 + 2B 训练与监督消融）
 python train.py --config configs/ablation_a2_mobileone_s2_dysample.yaml              # ⬜ 单变量验证 DySample+ (fixed 权重)
