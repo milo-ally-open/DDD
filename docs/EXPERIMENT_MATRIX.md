@@ -25,7 +25,7 @@ flowchart LR
 | PVTv2-B0 *(纯 ViT 金字塔对照)* | `hifunet_detection_fi_pvtv2_b0_staged.yaml` | 3.604M / 3.604M | — | — | ⬜ |
 | ShuffleNetV2-x2.0 *(经典 CNN 对照)* | `hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml` | 3.615M / 3.615M | — | — | ⬜ |
 | MobileOne-S1 *(断层补充)* | `hifunet_detection_fi_mobileone_s1_staged.yaml` | 3.839M / 3.779M | — | — | ⬜ |
-| **HiFUNet-Tiny (Ours)** | **`hifunet_tiny_staged.yaml`** | **4.564M / 4.511M** | — | — | 🔄 |
+| **HiFUNet-Tiny (Ours)** | **`hifunet_tiny_staged.yaml`** | **4.564M / 4.511M** | — | — | ⏸ 截至 ep 41，待续训 |
 | EMOv2-5M | `hifunet_detection_fi_emov2_5m_staged.yaml` | 5.035M / 5.035M | 0.7643 | 0.0689 | ✅ |
 | MNASNet-1.3 *(NAS CNN 对照)* | `hifunet_detection_fi_mnasnet1_3_staged.yaml` | 5.259M / 5.259M | — | — | ⬜ |
 | EfficientFormerV2-S1 | `hifunet_detection_fi_efficientformerv2_s1_staged.yaml` | 5.947M / 5.947M | 0.8373 (91 ep) | 0.0681 | ✅ |
@@ -47,8 +47,8 @@ flowchart LR
 | **A1** | `hifunet_detection_fi_mobileone_s2_staged.yaml` | 6.192M / 6.116M | `+ SkipAttentionGate (P2, P3)` | `A1 > A0` | ✅ |
 | **A2** | `ablation_a2_mobileone_s2_dysample.yaml` | 6.205M / 6.128M | `+ DySample+ (P2–P4)` | `A2 ≥ A1` | ⬜ |
 | **A3** | `ablation_a3_mobileone_s2_dysample_ca.yaml` | 6.208M / 6.131M | `+ CA (P2, P3) + SimAM (P2)` | `A3 ≥ A2` | ⬜ |
-| **A4 (`Full`)** | `hifunet_full_staged.yaml` *(同 `ablation_a4`)* | 6.254M / 6.177M | `+ BiFPN + FI_CA + Uncertainty` | `A4 ≥ A3` | ⬜ |
-| **`Tiny`** | `hifunet_tiny_staged.yaml` | 4.564M / 4.511M | `Full + stage_depths: [2, 8, 6, 1]` | 轻量化最佳性价比 | 🔄 |
+| **A4 (`Full`)** | `hifunet_full_staged.yaml` *(同 `ablation_a4`)* | 6.254M / 6.177M | `+ BiFPN + FI_CA + Uncertainty` | `A4 ≥ A3` | ✅ Full 已完成 |
+| **`Tiny`** | `hifunet_tiny_staged.yaml` | 4.564M / 4.511M | `Full + stage_depths: [2, 8, 6, 1]` | 轻量化最佳性价比 | ⏸ 截至 ep 41，待续训 |
 
 ### 2B. 训练策略与监督消融
 | 编号 | 配置文件 (`configs/`) | Params | 单变量改动 | 预期对比 | 状态 |
@@ -116,23 +116,37 @@ flowchart LR
 
 ```bash
 # 在仓库根目录执行
-# 1. 结构与参数自检
+conda activate DDD
+
+# 0. 结构与参数自检
 python test.py --config configs/hifunet_tiny_staged.yaml
 python test.py --config configs/hifunet_full_staged.yaml
 
-# 按序运行（对比 → 消融）
-python train.py --config configs/hifunet_tiny_staged.yaml
-python train.py --config configs/hifunet_detection_fi_mobileone_s1_staged.yaml
-python train.py --config configs/hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml
-python train.py --config configs/hifunet_detection_fi_mobilenetv3_large_staged.yaml
-python train.py --config configs/hifunet_detection_fi_mnasnet1_3_staged.yaml
-python train.py --config configs/hifunet_detection_fi_pvtv2_b0_staged.yaml
-python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml
-python train.py --config configs/ablation_a2_mobileone_s2_dysample.yaml
-python train.py --config configs/ablation_a3_mobileone_s2_dysample_ca.yaml
-python train.py --config configs/ablation_s1_mobileone_s2_single_stage.yaml
-python train.py --config configs/ablation_s2_mobileone_s2_no_region_att.yaml
-python train.py --config configs/ablation_s3_mobileone_s2_det_only.yaml
+# 1. 矩阵一：主对比实验（全部 12 组，实时状态与 AGENTS.md 同步）
+python train.py --config configs/hifunet_detection_fi_mobilenetv4_staged.yaml          # ✅ mAP50-95=0.7919 | FI_MAE=0.0788
+python train.py --config configs/hifunet_detection_fi_emov2_5m_staged.yaml             # ✅ mAP50-95=0.7643 | FI_MAE=0.0689
+python train.py --config configs/hifunet_detection_fi_efficientformerv2_s1_staged.yaml # ✅ mAP50-95=0.8373 | FI_MAE=0.0681 (91 ep)
+python train.py --config configs/hifunet_detection_fi_repvit_m1_1_staged.yaml          # ✅ mAP50-95=0.8619 | FI_MAE=0.0619
+python train.py --config configs/hifunet_detection_fi_mobileone_s2_staged.yaml         # ✅ mAP50-95=0.8657 | FI_MAE=0.0607
+python train.py --config configs/hifunet_full_staged.yaml                            # ✅ mAP50-95=0.8325 | FI_MAE=0.0629
+python train.py --config configs/hifunet_tiny_staged.yaml                            # 🔄 当前前台续训中（已过 ep 41，正跑 ep 42-100）
+python train.py --config configs/hifunet_detection_fi_mobileone_s1_staged.yaml         # ⏳ 前台队列下一项（Tiny 结束后自动启动）
+python train.py --config configs/hifunet_detection_fi_mobilenetv3_large_staged.yaml    # ⬜ 3.207M (经典轻量 CNN)
+python train.py --config configs/hifunet_detection_fi_pvtv2_b0_staged.yaml             # ⬜ 3.604M (纯 ViT 金字塔)
+python train.py --config configs/hifunet_detection_fi_shufflenetv2_x2_0_staged.yaml    # ⬜ 3.615M (Channel Split CNN)
+python train.py --config configs/hifunet_detection_fi_mnasnet1_3_staged.yaml           # ⬜ 5.259M (平台感知 NAS CNN)
+
+# 2. 矩阵二：内部消融实验（2A 结构消融 + 2B 训练与监督消融）
+python train.py --config configs/ablation_a2_mobileone_s2_dysample.yaml              # ⬜ 单变量验证 DySample+ (fixed 权重)
+python train.py --config configs/ablation_a3_mobileone_s2_dysample_ca.yaml           # ⬜ + CA (P2, P3) + SimAM (P2)
+python train.py --config configs/ablation_a4_mobileone_s2_bifpn_uncertainty.yaml     # ⬜ + 双向 BiFPN + FI_CA + Uncertainty
+python train.py --config configs/ablation_a0_mobileone_s2_nogate.yaml                # ⬜ skip_attention: false 无门控下界
+python train.py --config configs/ablation_s1_mobileone_s2_single_stage.yaml          # ⬜ 100 ep 单阶段对照 4-Stage
+python train.py --config configs/ablation_s2_mobileone_s2_no_region_att.yaml         # ⬜ 关闭眼/口热图监督
+python train.py --config configs/ablation_s3_mobileone_s2_det_only.yaml              # ⬜ 纯检测任务对照
+
+# 3. 独立评测（矩阵一/二训练收口后；矩阵三/四命令依具体目标端侧板卡 TRT/RKNN/ATC/Pulsar2 确定）
+python evaluate.py --config configs/hifunet_full_staged.yaml
 ```
 
 | 配置开关组 | 核心键名 |
