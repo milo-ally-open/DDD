@@ -215,7 +215,7 @@ def save_results_plot(rows, output_dir):
     stage_tints = ("#f8fafc", "#fefce8", "#f0fdfa", "#f5f3ff")
     fig, axes = plt.subplots(2, 4, figsize=(20, 8.5))
     series = [
-        ("train/total_loss", "Total training loss"),
+        ("train/total_loss", "Total loss (train / validation)"),
         ("train/box_loss", "Box regression loss"),
         ("train/classification_loss", "Classification loss"),
         ("train/fatigue_index_loss", "Fatigue-index loss"),
@@ -246,7 +246,11 @@ def save_results_plot(rows, output_dir):
                 [item[1] for item in valid],
                 color="#1f77b4",
                 linewidth=1.8,
-                label=key.split("/")[-1],
+                label={
+                    "metrics/precision": "precision",
+                    "metrics/mAP50": "mAP50",
+                    "lr": "learning rate",
+                }.get(key, "training"),
                 zorder=3,
             )
             if key == "val/fi_mae":
@@ -281,7 +285,7 @@ def save_results_plot(rows, output_dir):
                     color="#e67e22",
                     linestyle="--",
                     linewidth=1.6,
-                    label=validation_key.split("/")[-1],
+                    label="validation",
                     zorder=3,
                 )
         if key == "metrics/mAP50":

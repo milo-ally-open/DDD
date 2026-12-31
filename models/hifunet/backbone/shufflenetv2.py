@@ -25,6 +25,7 @@ class ShuffleNetV2X2_0(nn.Module):
         *,
         pretrained: bool = False,
         checkpoint_path: str | None = None,
+        pretrained_cache_path: str | None = None,
         norm_eval: bool = False,
         normalize_input: bool = False,
         input_mean: Sequence[float] = (0.485, 0.456, 0.406),
@@ -33,7 +34,7 @@ class ShuffleNetV2X2_0(nn.Module):
         min_loaded_fraction: float = 0.5,
         pretrained_download_retries: int = 3,
     ) -> None:
-        del pretrained_download_retries
+        del pretrained_cache_path, pretrained_download_retries
         super().__init__()
         if pretrained and checkpoint_path:
             raise ValueError("Set either pretrained=True or checkpoint_path, not both.")

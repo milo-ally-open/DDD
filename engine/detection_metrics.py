@@ -141,6 +141,56 @@ def _match_detections(detections, ground_truths, iou_threshold, confidence_thres
     return true_positives, false_positives
 
 
+def _match_detections_all_thresholds(detections, ground_truths, iou_thresholds):
+    """Match score-ordered detections for all IoU thresholds in one pass.
+
+    Matching is independent across images, so overlaps can be computed once per
+    image and reused for every IoU threshold. Each threshold keeps its own set of
+    matched ground-truth boxes, preserving the greedy matching semantics of
+    ``_match_detections``.
+    """
+    threshold_tensor = torch.as_tensor(iou_thresholds, dtype=torch.float32)
+    matches = torch.zeros(
+        (len(iou_thresholds), len(detections)), dtype=torch.bool
+    )
+    if not detections:
+        return matches
+
+    detections_by_image = {}
+    for detection_index, (_, image_index, box) in enumerate(detections):
+        detections_by_image.setdefault(image_index, []).append((detection_index, box))
+
+    for image_index, indexed_detections in detections_by_image.items():
+        gt_boxes = ground_truths[image_index]
+        if gt_boxes.numel() == 0:
+            continue
+
+        pred_boxes = torch.stack([box for _, box in indexed_detections])
+        left_top = torch.maximum(pred_boxes[:, None, :2], gt_boxes[None, :, :2])
+        right_bottom = torch.minimum(pred_boxes[:, None, 2:], gt_boxes[None, :, 2:])
+        intersection = (right_bottom - left_top).clamp_min(0).prod(dim=2)
+        pred_area = (pred_boxes[:, 2:] - pred_boxes[:, :2]).clamp_min(0).prod(dim=1)
+        gt_area = (gt_boxes[:, 2:] - gt_boxes[:, :2]).clamp_min(0).prod(dim=1)
+        overlaps = intersection / (
+            pred_area[:, None] + gt_area[None, :] - intersection
+        ).clamp_min(1e-9)
+
+        matched_gt = torch.zeros(
+            (len(iou_thresholds), len(gt_boxes)), dtype=torch.bool
+        )
+        threshold_rows = torch.arange(len(iou_thresholds))
+        for local_index, (detection_index, _) in enumerate(indexed_detections):
+            available_overlaps = overlaps[local_index].expand(len(iou_thresholds), -1)
+            available_overlaps = available_overlaps.masked_fill(matched_gt, -1)
+            best_iou, best_gt_index = available_overlaps.max(dim=1)
+            accepted = best_iou >= threshold_tensor
+            if accepted.any():
+                matches[accepted, detection_index] = True
+                matched_gt[threshold_rows[accepted], best_gt_index[accepted]] = True
+
+    return matches
+
+
 def _average_precision(true_positives, false_positives, ground_truth_count):
     if ground_truth_count == 0:
         return math.nan
@@ -171,25 +221,26 @@ def _class_ap_and_pr(predictions, targets, class_id, iou_thresholds, confidence_
         )
     detections.sort(key=lambda item: item[0], reverse=True)
 
-    tp_at_report_conf, fp_at_report_conf = _match_detections(
-        detections,
-        ground_truths,
-        0.5,
-        confidence_threshold=confidence_threshold,
+    matches = _match_detections_all_thresholds(detections, ground_truths, iou_thresholds)
+    ap50_index = min(range(len(iou_thresholds)), key=lambda index: abs(iou_thresholds[index] - 0.5))
+    # Detections are score-sorted, so lower-confidence boxes come after this prefix
+    # and cannot change the greedy matches already made for reportable boxes.
+    report_mask = torch.tensor(
+        [score >= confidence_threshold for score, _, _ in detections], dtype=torch.bool
     )
-    tp_count = sum(tp_at_report_conf)
-    fp_count = sum(fp_at_report_conf)
+    report_true_positives = matches[ap50_index] & report_mask
+    tp_count = int(report_true_positives.sum())
+    fp_count = int(report_mask.sum()) - tp_count
     precision = tp_count / max(tp_count + fp_count, 1.0)
     recall = tp_count / max(ground_truth_count, 1)
 
     ap_values = []
-    for iou_threshold in iou_thresholds:
-        true_positives, false_positives = _match_detections(
-            detections, ground_truths, iou_threshold
-        )
+    for threshold_index in range(len(iou_thresholds)):
+        true_positive_mask = matches[threshold_index]
+        true_positives = [1.0 if value else 0.0 for value in true_positive_mask.tolist()]
+        false_positives = [0.0 if value else 1.0 for value in true_positives]
         ap_values.append(_average_precision(true_positives, false_positives, ground_truth_count))
     valid_ap = [value for value in ap_values if math.isfinite(value)]
-    ap50_index = min(range(len(iou_thresholds)), key=lambda index: abs(iou_thresholds[index] - 0.5))
     return {
         "precision": precision,
         "recall": recall,

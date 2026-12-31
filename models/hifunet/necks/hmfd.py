@@ -252,6 +252,8 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
         if self.fusion_mode not in ("concat", "weighted"):
             raise ValueError("fusion_mode must be 'concat' or 'weighted'.")
         self.bidirectional_fusion = bool(bidirectional_fusion)
+        if self.bidirectional_fusion and not self.use_skip_connections:
+            raise ValueError("bidirectional_fusion currently requires use_skip_connections=True.")
         default_upsample_levels = tuple(f"P{index + 2}" for index in range(len(self.in_channels) - 1))
         self.upsample_levels = frozenset(
             default_upsample_levels if upsample_levels is None else upsample_levels
@@ -373,7 +375,10 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
                 f"Expected {len(self.in_channels)} backbone maps, received {len(inputs)}."
             )
         outputs: list[Tensor | None] = [None] * len(inputs)
-        current = self.deep_refine(self.lateral[-1](inputs[-1]))
+        lateral_features: list[Tensor | None] = [None] * len(inputs)
+        top_lateral = self.lateral[-1](inputs[-1])
+        lateral_features[-1] = top_lateral
+        current = self.deep_refine(top_lateral)
         outputs[-1] = current
         for index in range(len(inputs) - 2, -1, -1):
             level = f"P{index + 2}"
@@ -391,6 +396,8 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
                 current = self.skip_fusion[index](upsampled)
             else:
                 skip_feat = self.lateral[index](inputs[index])
+                if self.bidirectional_fusion:
+                    lateral_features[index] = skip_feat
                 if level in self.skip_gates:
                     skip_feat = self.skip_gates[level](skip_feat, upsampled)
                 if self.fusion_mode == "weighted":
@@ -413,8 +420,13 @@ class HierarchicalMultiScaleFusionDecoder(nn.Module):
                         down, size=td_outputs[target_idx].shape[-2:], mode="bilinear", align_corners=False
                     )
                 if target_idx < len(self.in_channels) - 1:
+                    lateral_feature = lateral_features[target_idx]
+                    if lateral_feature is None:
+                        raise RuntimeError(
+                            f"Missing lateral feature for bidirectional fusion at P{target_idx + 2}."
+                        )
                     fused = self.bottom_up_fusion[bu_idx](
-                        lateral[target_idx], td_outputs[target_idx], down
+                        lateral_feature, td_outputs[target_idx], down
                     )
                 else:
                     fused = self.bottom_up_fusion[bu_idx](td_outputs[target_idx], down)

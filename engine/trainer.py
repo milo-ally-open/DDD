@@ -84,7 +84,10 @@ def train_one_epoch(
                 losses = criterion(outputs, targets, strides, loss_weights=loss_weights)
             else:
                 losses = criterion(outputs, targets, strides)
-        if scaler is not None and scaler.is_enabled():
+        if not losses["total"].requires_grad:
+            # Skip backward/step when frozen modules and empty targets leave no differentiable loss.
+            skipped_updates += 1
+        elif scaler is not None and scaler.is_enabled():
             previous_scale = scaler.get_scale()
             scaler.scale(losses["total"]).backward()
             if gradient_clip_norm is not None:
