@@ -11,7 +11,6 @@ from .mobilenetv4 import MobileNetV4ConvSmall, UniversalInvertedBottleneck
 from .pvtv2 import PVTv2B0
 from .repvit import RepViTM1_1
 from .shufflenetv2 import ShuffleNetV2X2_0
-from .yolo26n import YOLO26nBackbone
 
 
 BACKBONE_REGISTRY = {
@@ -29,7 +28,6 @@ BACKBONE_REGISTRY = {
     "mobilenet_v3_large": MobileNetV3Large,
     "mnasnet1_3": MNASNet1_3,
     "pvtv2_b0": PVTv2B0,
-    "yolo26n": YOLO26nBackbone,
 }
 
 
@@ -77,6 +75,5 @@ __all__ = [
     "MobileNetV3Large",
     "MNASNet1_3",
     "PVTv2B0",
-    "YOLO26nBackbone",
     "build_backbone",
 ]
